@@ -83,20 +83,23 @@ class PointerWitness:
 def run():
     require(os.environ.get("CI") == "true" and os.environ.get("GITHUB_ACTIONS") == "true",
             "CI_ONLY")
-    sway, swaymsg, mesa, icons = map(Path, sys.argv[1:])
+    mode = sys.argv[1]
+    require(mode in ("baseline", "rendered", "manager-only"), "INVALID_MODE")
+    sway, swaymsg, mesa, icons = map(Path, sys.argv[2:])
     with tempfile.TemporaryDirectory(prefix="soul-ipc-", dir=os.environ["RUNNER_TEMP"]) as tmp:
         root = Path(tmp)
         config = root / "config"
         # Same explicit font and output configuration as the established
         # headless smoke. Configure the cursor only after input attachment.
-        config.write_text("font pango:monospace 10\noutput * bg #000000 solid_color\n"
-                          "output * resolution 1920x1080\n")
+        config.write_text("font pango:monospace 10\n" +
+                          ("output * bg #000000 solid_color\noutput * resolution 1920x1080\n"
+                           if mode != "manager-only" else ""))
         env = dict(os.environ)
         for key in ("DISPLAY", "WAYLAND_DISPLAY", "WAYLAND_SOCKET", "SWAYSOCK",
                     "WLR_RENDERER", "WLR_RENDER_DRM_DEVICE"):
             env.pop(key, None)
         env.update(XDG_RUNTIME_DIR=str(root), XDG_SESSION_TYPE="wayland",
-                   WLR_BACKENDS="headless", WLR_HEADLESS_OUTPUTS="1",
+                   WLR_BACKENDS="headless", WLR_HEADLESS_OUTPUTS="0" if mode == "manager-only" else "1",
                    WLR_LIBINPUT_NO_DEVICES="1", WLR_RENDERER_FORCE_SOFTWARE="1",
                    WLR_RENDERER_ALLOW_SOFTWARE="1", LIBGL_ALWAYS_SOFTWARE="1",
                    EGL_PLATFORM="surfaceless",
@@ -124,15 +127,17 @@ def run():
                                                     "-r", "-t", "get_outputs"],
                                                    env=env, capture_output=True,
                                                    text=True, timeout=2)
-                            if probe.returncode == 0 and json.loads(probe.stdout):
-                                ipc_socket, wayland_socket = sockets[0], displays[0]
-                                break
+                            if probe.returncode == 0:
+                                outputs = json.loads(probe.stdout)
+                                if isinstance(outputs, list) and (bool(outputs) == (mode != "manager-only")):
+                                    ipc_socket, wayland_socket = sockets[0], displays[0]
+                                    break
                             last = probe.stderr[-500:]
                         except (subprocess.TimeoutExpired, ValueError) as error:
                             last = str(error)
                     time.sleep(0.1)
                 require(ipc_socket is not None, "COMPOSITOR_NOT_READY " + last)
-                print("CURSOR_CI_READY // IPC and output observed", flush=True)
+                print(f"CURSOR_CI_READY mode={mode} // output state observed", flush=True)
 
                 def ipc(*args):
                     result = subprocess.run([str(swaymsg), "-s", str(ipc_socket),
@@ -148,6 +153,10 @@ def run():
                 require(any(d.get("type") == "pointer" for d in seats[0]["devices"]),
                         "ATTACHED_POINTER_MISSING")
                 print("CURSOR_CI_POINTER_ATTACHED // no events injected", flush=True)
+                if mode == "baseline":
+                    require(proc.poll() is None, "BASELINE_EXITED_AFTER_ATTACH")
+                    print("CURSOR_BASELINE_ATTACH_PASS", flush=True)
+                    return
 
                 def observe():
                     seats = ipc("-t", "get_seats")
@@ -167,7 +176,7 @@ def run():
                 change("Adwaita", 48)
                 change(original["name"], original["size"])
                 require(proc.poll() is None, "COMPOSITOR_EXITED_AFTER_RESTORE")
-                print("CURSOR_IPC_ROUNDTRIP_PASS", flush=True)
+                print(f"CURSOR_IPC_ROUNDTRIP_PASS mode={mode}", flush=True)
             except BaseException:
                 print(f"COMPOSITOR_EXIT_STATUS={proc.poll()}", file=sys.stderr)
                 raise
