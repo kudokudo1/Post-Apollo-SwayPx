@@ -3,20 +3,94 @@
 import json
 import os
 from pathlib import Path
+import socket
+import struct
 import subprocess
 import sys
 import tempfile
 import time
 
 
+def require(condition, message):
+    if not condition:
+        raise RuntimeError(message)
+
+
+def words(*values):
+    return struct.pack("=" + "I" * len(values), *values)
+
+
+def string_arg(value):
+    data = value.encode("ascii") + b"\0"
+    return words(len(data)) + data + bytes((-len(data)) % 4)
+
+
+class PointerWitness:
+    """Minimal real Wayland client: one virtual pointer, no motion/buttons."""
+    def __init__(self, path):
+        self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.sock.settimeout(5)
+        try:
+            self.sock.connect(str(path))
+            self.globals = {}
+            self.send(1, 1, words(2))  # wl_display.get_registry
+            self.sync(3)
+            name, version = self.globals["zwlr_virtual_pointer_manager_v1"]
+            require(version >= 1, "VIRTUAL_POINTER_PROTOCOL_MISSING")
+            self.send(2, 0, words(name) + string_arg("zwlr_virtual_pointer_manager_v1")
+                      + words(1, 4))  # wl_registry.bind
+            self.send(4, 0, words(0, 5))  # create_virtual_pointer(NULL, new_id)
+            self.sync(6)
+        except BaseException:
+            self.sock.close()
+            raise
+
+    def send(self, object_id, opcode, payload):
+        self.sock.sendall(words(object_id, ((8 + len(payload)) << 16) | opcode)
+                          + payload)
+
+    def receive(self, size):
+        data = bytearray()
+        while len(data) < size:
+            chunk = self.sock.recv(size - len(data))
+            require(bool(chunk), "WAYLAND_SOCKET_CLOSED")
+            data.extend(chunk)
+        return bytes(data)
+
+    def sync(self, callback):
+        self.send(1, 0, words(callback))
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            object_id, header = struct.unpack("=II", self.receive(8))
+            size, opcode = header >> 16, header & 0xffff
+            require(size >= 8 and size % 4 == 0, "INVALID_WAYLAND_EVENT")
+            payload = self.receive(size - 8)
+            if object_id == 1 and opcode == 0:
+                raise RuntimeError(f"WAYLAND_PROTOCOL_ERROR {payload!r}")
+            if object_id == 2 and opcode == 0:
+                name, length = struct.unpack_from("=II", payload)
+                interface = payload[8:8 + length - 1].decode("ascii")
+                version = struct.unpack_from("=I", payload, 8 + ((length + 3) & ~3))[0]
+                self.globals[interface] = (name, version)
+            if object_id == callback and opcode == 0:
+                return
+        raise RuntimeError("WAYLAND_SYNC_TIMEOUT")
+
+    def close(self):
+        self.sock.close()
+
+
 def run():
-    if os.environ.get("CI") != "true" or os.environ.get("GITHUB_ACTIONS") != "true":
-        raise RuntimeError("CI_ONLY")
+    require(os.environ.get("CI") == "true" and os.environ.get("GITHUB_ACTIONS") == "true",
+            "CI_ONLY")
     sway, swaymsg, mesa, icons = map(Path, sys.argv[1:])
     with tempfile.TemporaryDirectory(prefix="soul-ipc-", dir=os.environ["RUNNER_TEMP"]) as tmp:
         root = Path(tmp)
         config = root / "config"
-        config.write_text("output * bg #000000 solid_color\noutput * resolution 1920x1080\nseat seat0 xcursor_theme Adwaita 24\n")
+        # Same explicit font and output configuration as the established
+        # headless smoke. Configure the cursor only after input attachment.
+        config.write_text("font pango:monospace 10\noutput * bg #000000 solid_color\n"
+                          "output * resolution 1920x1080\n")
         env = dict(os.environ)
         for key in ("DISPLAY", "WAYLAND_DISPLAY", "WAYLAND_SOCKET", "SWAYSOCK",
                     "WLR_RENDERER", "WLR_RENDER_DRM_DEVICE"):
@@ -34,44 +108,72 @@ def run():
         with log.open("wb") as output:
             proc = subprocess.Popen([str(sway), "-d", "-c", str(config)],
                                     env=env, stdout=output, stderr=output)
+            witness = None
             try:
-                deadline = time.monotonic() + 15
-                socket = None
+                deadline = time.monotonic() + 20
+                ipc_socket = None
+                wayland_socket = None
+                last = ""
                 while time.monotonic() < deadline:
-                    if proc.poll() is not None:
-                        raise RuntimeError("COMPOSITOR_EXITED")
+                    require(proc.poll() is None, f"COMPOSITOR_EXITED_{proc.returncode}")
                     sockets = [p for p in root.glob("sway-ipc.*.sock") if p.is_socket()]
-                    if len(sockets) == 1:
-                        socket = sockets[0]
-                        break
+                    displays = [p for p in root.glob("wayland-*") if p.is_socket()]
+                    if len(sockets) == 1 and len(displays) == 1:
+                        try:
+                            probe = subprocess.run([str(swaymsg), "-s", str(sockets[0]),
+                                                    "-r", "-t", "get_outputs"],
+                                                   env=env, capture_output=True,
+                                                   text=True, timeout=2)
+                            if probe.returncode == 0 and json.loads(probe.stdout):
+                                ipc_socket, wayland_socket = sockets[0], displays[0]
+                                break
+                            last = probe.stderr[-500:]
+                        except (subprocess.TimeoutExpired, ValueError) as error:
+                            last = str(error)
                     time.sleep(0.1)
-                if socket is None:
-                    raise RuntimeError("NO_IPC_SOCKET")
+                require(ipc_socket is not None, "COMPOSITOR_NOT_READY " + last)
+                print("CURSOR_CI_READY // IPC and output observed", flush=True)
 
                 def ipc(*args):
-                    raw = subprocess.check_output([str(swaymsg), "-s", str(socket), *args],
-                                                  env=env, timeout=5)
-                    return json.loads(raw)
+                    result = subprocess.run([str(swaymsg), "-s", str(ipc_socket),
+                                             "-r", *args], env=env,
+                                            capture_output=True, text=True, timeout=5)
+                    require(result.returncode == 0, "IPC_FAILED " + result.stderr[-1000:])
+                    return json.loads(result.stdout)
+
+                witness = PointerWitness(wayland_socket)
+                seats = ipc("-t", "get_seats")
+                require(len(seats) == 1 and seats[0]["name"] == "seat0", f"UNEXPECTED_SEAT {seats}")
+                require(seats[0]["capabilities"] & 1, "POINTER_CAPABILITY_MISSING")
+                require(any(d.get("type") == "pointer" for d in seats[0]["devices"]),
+                        "ATTACHED_POINTER_MISSING")
+                print("CURSOR_CI_POINTER_ATTACHED // no events injected", flush=True)
 
                 def observe():
                     seats = ipc("-t", "get_seats")
-                    assert len(seats) == 1 and seats[0]["name"] == "seat0", seats
+                    require(len(seats) == 1 and seats[0]["name"] == "seat0", f"UNEXPECTED_SEAT {seats}")
                     return seats[0]["cursor_theme"]
 
                 def change(theme, size):
-                    assert ipc("seat", "seat0", "xcursor_theme", theme, str(size)) == [{"success": True}]
-                    assert observe() == {"name": theme, "size": size}, observe()
+                    reply = ipc("seat", "seat0", "xcursor_theme", theme, str(size))
+                    require(reply == [{"success": True}], f"COMMAND_REJECTED {reply}")
+                    actual = observe()
+                    require(actual == {"name": theme, "size": size}, f"READBACK_MISMATCH {actual}")
+                    print(f"CURSOR_CI_READBACK {theme} {size}", flush=True)
 
-                # Query the real mounted manager, change size, restore the
-                # exact original named manager, and verify each readback.
-                assert observe() == {"name": "Adwaita", "size": 24}, observe()
-                change("Adwaita", 48)
+                # Named baseline established via actual IPC, then change and restore.
                 change("Adwaita", 24)
-                print("CURSOR_IPC_ROUNDTRIP_PASS")
+                original = observe()
+                change("Adwaita", 48)
+                change(original["name"], original["size"])
+                require(proc.poll() is None, "COMPOSITOR_EXITED_AFTER_RESTORE")
+                print("CURSOR_IPC_ROUNDTRIP_PASS", flush=True)
             except BaseException:
-                print(log.read_text(errors="replace")[-16000:], file=sys.stderr)
+                print(f"COMPOSITOR_EXIT_STATUS={proc.poll()}", file=sys.stderr)
                 raise
             finally:
+                if witness is not None:
+                    witness.close()
                 if proc.poll() is None:
                     proc.terminate()
                     try:
@@ -79,6 +181,7 @@ def run():
                     except subprocess.TimeoutExpired:
                         proc.kill()
                         proc.wait()
+                print(log.read_text(errors="replace")[-20000:], file=sys.stderr)
 
 
 if __name__ == "__main__":
