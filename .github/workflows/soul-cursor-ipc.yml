@@ -101,10 +101,12 @@ jobs:
           # llvmpipe worker while attaching a cursor. Keep the original gate
           # mandatory; vary one graphics setting at a time for diagnosis.
           if [[ "$baseline_rc" != 0 && "$rendered_rc" != 0 ]]; then
-            for variant in llvmpipe-single-thread softpipe; do
+            for variant in llvmpipe-single-thread softpipe llvmpipe-no-avx llvmpipe-no-avx2; do
               case "$variant" in
                 llvmpipe-single-thread) settings=(GALLIUM_DRIVER=llvmpipe LP_NUM_THREADS=0) ;;
                 softpipe) settings=(GALLIUM_DRIVER=softpipe) ;;
+                llvmpipe-no-avx) settings=(GALLIUM_DRIVER=llvmpipe GALLIVM_PERF=no_avx) ;;
+                llvmpipe-no-avx2) settings=(GALLIUM_DRIVER=llvmpipe GALLIVM_PERF=no_avx2) ;;
               esac
               variant_base_rc=0
               variant_candidate_rc=0
