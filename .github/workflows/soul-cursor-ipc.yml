@@ -1,0 +1,45 @@
+name: Soul cursor IPC roundtrip
+on:
+  pull_request:
+    paths:
+      - 'sway/ipc-json.c'
+      - 'sway/input/seat.c'
+      - 'sway/commands/seat/xcursor_theme.c'
+      - 'tests/cursor/**'
+      - '.github/workflows/soul-cursor-ipc.yml'
+permissions:
+  contents: read
+jobs:
+  cursor-ipc:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: cachix/install-nix-action@v31
+        with:
+          extra_nix_config: |
+            max-jobs = 2
+            cores = 2
+      - name: Build and exercise actual manager readback
+        shell: bash
+        run: |
+          set -euo pipefail
+          output="$(nix build .#swayfx-unwrapped-git --no-link --print-out-paths | tail -n 1)"
+          mesa="$(nix eval --raw --impure --expr 'let f = builtins.getFlake (toString ./.); in f.inputs.nixpkgs.legacyPackages.x86_64-linux.mesa.outPath')"
+          theme="$(nix build --impure --expr '(builtins.getFlake (toString ./.)).inputs.nixpkgs.legacyPackages.x86_64-linux.adwaita-icon-theme' --no-link --print-out-paths | tail -n 1)"
+          test -d "$theme/share/icons/Adwaita/cursors"
+          # GitHub ephemeral runner only, same narrow ACL strategy as the
+          # existing Stage Director smoke. Preserve and restore original ACL.
+          test "$GITHUB_ACTIONS" = true
+          test "$CI" = true
+          sudo modprobe udmabuf
+          test -c /dev/udmabuf
+          snapshot="$(mktemp "$RUNNER_TEMP/soul-udmabuf-acl.XXXXXXXX")"
+          getfacl -p /dev/udmabuf > "$snapshot"
+          cleanup() {
+            sudo -n setfacl --restore="$snapshot"
+            rm -f -- "$snapshot"
+          }
+          trap cleanup EXIT
+          sudo -n setfacl -m "u:$(id -u):rw" /dev/udmabuf
+          python3 -B tests/cursor/ci_cursor_ipc_roundtrip.py "$output/bin/sway" "$output/bin/swaymsg" "$mesa" "$theme/share/icons"
