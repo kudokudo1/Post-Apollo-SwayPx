@@ -12,9 +12,12 @@ permissions:
 jobs:
   cursor-ipc:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
       - uses: cachix/install-nix-action@v31
         with:
           extra_nix_config: |
@@ -64,4 +67,20 @@ jobs:
             sudo -n setfacl -m "u:$(id -u):rw" /dev/udmabuf
             can_open
           fi
-          python3 -B tests/cursor/ci_cursor_ipc_roundtrip.py "$output/bin/sway" "$output/bin/swaymsg" "$mesa" "$theme/share/icons"
+          # Compare with the exact unmodified parent of the cursor observer.
+          # A failing baseline is evidence of an inherited graphics problem,
+          # not permission to mark the rendered candidate green.
+          base="e8db5f203aa12b17ad995a802ace628e9b19c6a5"
+          baseline="$RUNNER_TEMP/soul-cursor-baseline"
+          git merge-base --is-ancestor "$base" HEAD
+          git worktree add --detach "$baseline" "$base"
+          baseline_output="$(nix build "path:$baseline#swayfx-unwrapped-git" --no-link --print-out-paths | tail -n 1)"
+          manager_rc=0
+          baseline_rc=0
+          rendered_rc=0
+          python3 -B tests/cursor/ci_cursor_ipc_roundtrip.py manager-only "$output/bin/sway" "$output/bin/swaymsg" "$mesa" "$theme/share/icons" || manager_rc=$?
+          python3 -B tests/cursor/ci_cursor_ipc_roundtrip.py baseline "$baseline_output/bin/sway" "$baseline_output/bin/swaymsg" "$mesa" "$theme/share/icons" || baseline_rc=$?
+          python3 -B tests/cursor/ci_cursor_ipc_roundtrip.py rendered "$output/bin/sway" "$output/bin/swaymsg" "$mesa" "$theme/share/icons" || rendered_rc=$?
+          printf 'CURSOR_CI_RESULTS manager_only=%s baseline_attach=%s rendered=%s\n' "$manager_rc" "$baseline_rc" "$rendered_rc"
+          printf 'Cursor IPC: manager-only=%s, baseline attach=%s, rendered=%s (0=pass)\n' "$manager_rc" "$baseline_rc" "$rendered_rc" >> "$GITHUB_STEP_SUMMARY"
+          test "$manager_rc" = 0 && test "$baseline_rc" = 0 && test "$rendered_rc" = 0
