@@ -32,14 +32,36 @@ jobs:
           # existing Stage Director smoke. Preserve and restore original ACL.
           test "$GITHUB_ACTIONS" = true
           test "$CI" = true
-          sudo modprobe udmabuf
+          # The runner already exposes this device (possibly built into the kernel).
+          # Match the proven Stage Director preflight; never require modprobe.
           test -c /dev/udmabuf
-          snapshot="$(mktemp "$RUNNER_TEMP/soul-udmabuf-acl.XXXXXXXX")"
-          getfacl -p /dev/udmabuf > "$snapshot"
+          test "$(stat -Lc '%u' /dev/udmabuf)" = 0
+          snapshot=""
+          changed=0
           cleanup() {
-            sudo -n setfacl --restore="$snapshot"
-            rm -f -- "$snapshot"
+            rc=$?
+            trap - EXIT
+            if [[ "$changed" == 1 ]]; then
+              if ! sudo -n setfacl --restore="$snapshot"; then rc=3; fi
+            fi
+            if [[ -n "$snapshot" ]]; then rm -f -- "$snapshot"; fi
+            exit "$rc"
           }
           trap cleanup EXIT
-          sudo -n setfacl -m "u:$(id -u):rw" /dev/udmabuf
+          can_open() {
+            python3 -c 'import os; fd=os.open("/dev/udmabuf", os.O_RDWR | os.O_CLOEXEC); os.close(fd)' >/dev/null 2>&1
+          }
+          if ! can_open; then
+            command -v getfacl >/dev/null
+            command -v setfacl >/dev/null
+            if getfacl -cp /dev/udmabuf | awk -F: -v uid="$(id -u)" '$1=="user" && $2==uid {found=1} END {exit !found}'; then
+              echo "BLOCKED_PREEXISTING_ACL"
+              exit 2
+            fi
+            snapshot="$(mktemp "$RUNNER_TEMP/soul-udmabuf-acl.XXXXXXXX")"
+            getfacl -p /dev/udmabuf > "$snapshot"
+            changed=1
+            sudo -n setfacl -m "u:$(id -u):rw" /dev/udmabuf
+            can_open
+          fi
           python3 -B tests/cursor/ci_cursor_ipc_roundtrip.py "$output/bin/sway" "$output/bin/swaymsg" "$mesa" "$theme/share/icons"
