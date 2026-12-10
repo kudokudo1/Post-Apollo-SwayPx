@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import socket
+import signal
 import struct
 import subprocess
 import sys
@@ -108,12 +109,26 @@ def run():
                    LIBGL_DRIVERS_PATH=str(mesa / "lib/dri"),
                    LD_LIBRARY_PATH=str(mesa / "lib"))
         log = root / "sway.log"
+        command = [str(sway), "-d", "-c", str(config)]
+        debugger = os.environ.get("SOUL_CURSOR_CI_GDB")
+        if debugger:
+            require(mode in ("baseline", "rendered") and Path(debugger).is_file(),
+                    "INVALID_DEBUGGER_MODE")
+            command = [debugger, "--batch", "-nx", "-nh", "-return-child-result",
+                       "-ex", "set pagination off",
+                       "-ex", "set confirm off",
+                       "-ex", "set startup-with-shell off",
+                       "-ex", "set disable-randomization off",
+                       "-ex", "set debuginfod enabled off",
+                       "-ex", "run", "-ex", "echo CURSOR_CI_BACKTRACE\\n",
+                       "-ex", "bt 30", "-ex", "info sharedlibrary",
+                       "--args", *command]
         with log.open("wb") as output:
-            proc = subprocess.Popen([str(sway), "-d", "-c", str(config)],
-                                    env=env, stdout=output, stderr=output)
+            proc = subprocess.Popen(command, env=env, stdout=output, stderr=output,
+                                    start_new_session=bool(debugger))
             witness = None
             try:
-                deadline = time.monotonic() + 20
+                deadline = time.monotonic() + (40 if debugger else 20)
                 ipc_socket = None
                 wayland_socket = None
                 last = ""
@@ -183,14 +198,39 @@ def run():
             finally:
                 if witness is not None:
                     witness.close()
-                if proc.poll() is None:
+                if debugger:
+                    # On a crash the debugger can still be writing its stack.
+                    # Allow it to exit before bounded cleanup of the test group.
+                    if proc.poll() is None:
+                        try:
+                            proc.wait(timeout=8)
+                        except subprocess.TimeoutExpired:
+                            proc.send_signal(signal.SIGINT)
+                            try:
+                                proc.wait(timeout=5)
+                            except subprocess.TimeoutExpired:
+                                pass
+                    try:
+                        os.killpg(proc.pid, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+                    proc.wait()
+                elif proc.poll() is None:
                     proc.terminate()
                     try:
                         proc.wait(timeout=5)
                     except subprocess.TimeoutExpired:
                         proc.kill()
                         proc.wait()
-                print(log.read_text(errors="replace")[-20000:], file=sys.stderr)
+                data = log.read_text(errors="replace")
+                if debugger:
+                    # Emit the actual stack even if the library list is long.
+                    marker = data.rfind("CURSOR_CI_BACKTRACE")
+                    if marker >= 0:
+                        print(data[marker:marker + 24000], file=sys.stderr)
+                    else:
+                        print("CURSOR_CI_BACKTRACE_MISSING", file=sys.stderr)
+                print(data[-20000:], file=sys.stderr)
 
 
 if __name__ == "__main__":
