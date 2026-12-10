@@ -83,4 +83,18 @@ jobs:
           python3 -B tests/cursor/ci_cursor_ipc_roundtrip.py rendered "$output/bin/sway" "$output/bin/swaymsg" "$mesa" "$theme/share/icons" || rendered_rc=$?
           printf 'CURSOR_CI_RESULTS manager_only=%s baseline_attach=%s rendered=%s\n' "$manager_rc" "$baseline_rc" "$rendered_rc"
           printf 'Cursor IPC: manager-only=%s, baseline attach=%s, rendered=%s (0=pass)\n' "$manager_rc" "$baseline_rc" "$rendered_rc" >> "$GITHUB_STEP_SUMMARY"
+          # Preserve the three ordinary test results. Collect a debugger
+          # stack only in a fresh disposable reproduction, never on the host.
+          if [[ "$baseline_rc" != 0 || "$rendered_rc" != 0 ]]; then
+            debugger="$(nix build --impure --expr '(builtins.getFlake (toString ./.)).inputs.nixpkgs.legacyPackages.x86_64-linux.gdb' --no-link --print-out-paths | tail -n 1)"
+            test -x "$debugger/bin/gdb"
+            if [[ "$baseline_rc" != 0 ]]; then
+              echo "CURSOR_CI_DIAGNOSTIC exact baseline"
+              SOUL_CURSOR_CI_GDB="$debugger/bin/gdb" python3 -B tests/cursor/ci_cursor_ipc_roundtrip.py baseline "$baseline_output/bin/sway" "$baseline_output/bin/swaymsg" "$mesa" "$theme/share/icons" || echo "Baseline diagnostic reproduction failed; inspect backtrace above"
+            fi
+            if [[ "$rendered_rc" != 0 ]]; then
+              echo "CURSOR_CI_DIAGNOSTIC candidate"
+              SOUL_CURSOR_CI_GDB="$debugger/bin/gdb" python3 -B tests/cursor/ci_cursor_ipc_roundtrip.py rendered "$output/bin/sway" "$output/bin/swaymsg" "$mesa" "$theme/share/icons" || echo "Candidate diagnostic reproduction failed; inspect backtrace above"
+            fi
+          fi
           test "$manager_rc" = 0 && test "$baseline_rc" = 0 && test "$rendered_rc" = 0
