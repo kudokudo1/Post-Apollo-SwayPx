@@ -1,0 +1,119 @@
+name: Soul cursor IPC roundtrip
+on:
+  pull_request:
+    paths:
+      - 'sway/ipc-json.c'
+      - 'sway/input/seat.c'
+      - 'sway/commands/seat/xcursor_theme.c'
+      - 'tests/cursor/**'
+      - '.github/workflows/soul-cursor-ipc.yml'
+permissions:
+  contents: read
+jobs:
+  cursor-ipc:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: cachix/install-nix-action@v31
+        with:
+          extra_nix_config: |
+            max-jobs = 2
+            cores = 2
+      - name: Build and exercise actual manager readback
+        shell: bash
+        run: |
+          set -euo pipefail
+          output="$(nix build .#swayfx-unwrapped-git --no-link --print-out-paths | tail -n 1)"
+          mesa="$(nix eval --raw --impure --expr 'let f = builtins.getFlake (toString ./.); in f.inputs.nixpkgs.legacyPackages.x86_64-linux.mesa.outPath')"
+          theme="$(nix build --impure --expr '(builtins.getFlake (toString ./.)).inputs.nixpkgs.legacyPackages.x86_64-linux.adwaita-icon-theme' --no-link --print-out-paths | tail -n 1)"
+          test -d "$theme/share/icons/Adwaita/cursors"
+          # GitHub ephemeral runner only, same narrow ACL strategy as the
+          # existing Stage Director smoke. Preserve and restore original ACL.
+          test "$GITHUB_ACTIONS" = true
+          test "$CI" = true
+          # The runner already exposes this device (possibly built into the kernel).
+          # Match the proven Stage Director preflight; never require modprobe.
+          test -c /dev/udmabuf
+          test "$(stat -Lc '%u' /dev/udmabuf)" = 0
+          snapshot=""
+          changed=0
+          cleanup() {
+            rc=$?
+            trap - EXIT
+            if [[ "$changed" == 1 ]]; then
+              if ! sudo -n setfacl --restore="$snapshot"; then rc=3; fi
+            fi
+            if [[ -n "$snapshot" ]]; then rm -f -- "$snapshot"; fi
+            exit "$rc"
+          }
+          trap cleanup EXIT
+          can_open() {
+            python3 -c 'import os; fd=os.open("/dev/udmabuf", os.O_RDWR | os.O_CLOEXEC); os.close(fd)' >/dev/null 2>&1
+          }
+          if ! can_open; then
+            command -v getfacl >/dev/null
+            command -v setfacl >/dev/null
+            if getfacl -cp /dev/udmabuf | awk -F: -v uid="$(id -u)" '$1=="user" && $2==uid {found=1} END {exit !found}'; then
+              echo "BLOCKED_PREEXISTING_ACL"
+              exit 2
+            fi
+            snapshot="$(mktemp "$RUNNER_TEMP/soul-udmabuf-acl.XXXXXXXX")"
+            getfacl -p /dev/udmabuf > "$snapshot"
+            changed=1
+            sudo -n setfacl -m "u:$(id -u):rw" /dev/udmabuf
+            can_open
+          fi
+          # Compare with the exact unmodified parent of the cursor observer.
+          # A failing baseline is evidence of an inherited graphics problem,
+          # not permission to mark the rendered candidate green.
+          base="e8db5f203aa12b17ad995a802ace628e9b19c6a5"
+          baseline="$RUNNER_TEMP/soul-cursor-baseline"
+          git merge-base --is-ancestor "$base" HEAD
+          git worktree add --detach "$baseline" "$base"
+          baseline_output="$(nix build "path:$baseline#swayfx-unwrapped-git" --no-link --print-out-paths | tail -n 1)"
+          manager_rc=0
+          baseline_rc=0
+          rendered_rc=0
+          python3 -B tests/cursor/ci_cursor_ipc_roundtrip.py manager-only "$output/bin/sway" "$output/bin/swaymsg" "$mesa" "$theme/share/icons" || manager_rc=$?
+          python3 -B tests/cursor/ci_cursor_ipc_roundtrip.py baseline "$baseline_output/bin/sway" "$baseline_output/bin/swaymsg" "$mesa" "$theme/share/icons" || baseline_rc=$?
+          python3 -B tests/cursor/ci_cursor_ipc_roundtrip.py rendered "$output/bin/sway" "$output/bin/swaymsg" "$mesa" "$theme/share/icons" || rendered_rc=$?
+          printf 'CURSOR_CI_RESULTS manager_only=%s baseline_attach=%s rendered=%s\n' "$manager_rc" "$baseline_rc" "$rendered_rc"
+          printf 'Cursor IPC: manager-only=%s, baseline attach=%s, rendered=%s (0=pass)\n' "$manager_rc" "$baseline_rc" "$rendered_rc" >> "$GITHUB_STEP_SUMMARY"
+          # Preserve the three ordinary test results. Collect a debugger
+          # stack only in a fresh disposable reproduction, never on the host.
+          if [[ "$baseline_rc" != 0 || "$rendered_rc" != 0 ]]; then
+            debugger="$(nix build --impure --expr '(builtins.getFlake (toString ./.)).inputs.nixpkgs.legacyPackages.x86_64-linux.gdb' --no-link --print-out-paths | tail -n 1)"
+            test -x "$debugger/bin/gdb"
+            if [[ "$baseline_rc" != 0 ]]; then
+              echo "CURSOR_CI_DIAGNOSTIC exact baseline"
+              SOUL_CURSOR_CI_GDB="$debugger/bin/gdb" python3 -B tests/cursor/ci_cursor_ipc_roundtrip.py baseline "$baseline_output/bin/sway" "$baseline_output/bin/swaymsg" "$mesa" "$theme/share/icons" || echo "Baseline diagnostic reproduction failed; inspect backtrace above"
+            fi
+            if [[ "$rendered_rc" != 0 ]]; then
+              echo "CURSOR_CI_DIAGNOSTIC candidate"
+              SOUL_CURSOR_CI_GDB="$debugger/bin/gdb" python3 -B tests/cursor/ci_cursor_ipc_roundtrip.py rendered "$output/bin/sway" "$output/bin/swaymsg" "$mesa" "$theme/share/icons" || echo "Candidate diagnostic reproduction failed; inspect backtrace above"
+            fi
+          fi
+          # Both exact baseline and candidate reproduced a SIGSEGV in the
+          # llvmpipe worker while attaching a cursor. Keep the original gate
+          # mandatory; vary one graphics setting at a time for diagnosis.
+          if [[ "$baseline_rc" != 0 && "$rendered_rc" != 0 ]]; then
+            for variant in llvmpipe-single-thread softpipe; do
+              case "$variant" in
+                llvmpipe-single-thread) settings=(GALLIUM_DRIVER=llvmpipe LP_NUM_THREADS=0) ;;
+                softpipe) settings=(GALLIUM_DRIVER=softpipe) ;;
+              esac
+              variant_base_rc=0
+              variant_candidate_rc=0
+              echo "CURSOR_CI_VARIANT $variant baseline"
+              env "${settings[@]}" python3 -B tests/cursor/ci_cursor_ipc_roundtrip.py baseline "$baseline_output/bin/sway" "$baseline_output/bin/swaymsg" "$mesa" "$theme/share/icons" || variant_base_rc=$?
+              echo "CURSOR_CI_VARIANT $variant candidate"
+              env "${settings[@]}" python3 -B tests/cursor/ci_cursor_ipc_roundtrip.py rendered "$output/bin/sway" "$output/bin/swaymsg" "$mesa" "$theme/share/icons" || variant_candidate_rc=$?
+              printf 'CURSOR_CI_VARIANT_RESULTS %s baseline=%s candidate=%s\n' "$variant" "$variant_base_rc" "$variant_candidate_rc"
+              printf 'Diagnostic only: %s baseline=%s, candidate=%s (0=pass; inspect renderer log)\n' "$variant" "$variant_base_rc" "$variant_candidate_rc" >> "$GITHUB_STEP_SUMMARY"
+            done
+          fi
+          test "$manager_rc" = 0 && test "$baseline_rc" = 0 && test "$rendered_rc" = 0

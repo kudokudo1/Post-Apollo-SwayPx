@@ -6,6 +6,7 @@
 #include <wlr/config.h>
 #include <wlr/types/wlr_content_type_v1.h>
 #include <wlr/types/wlr_output.h>
+#include <wlr/types/wlr_xcursor_manager.h>
 #include <wlr/types/wlr_ext_foreign_toplevel_list_v1.h>
 #include <xkbcommon/xkbcommon.h>
 #include "config.h"
@@ -1309,6 +1310,21 @@ json_object *ipc_json_describe_seat(struct sway_seat *seat) {
 		json_object_new_int(seat->wlr_seat->capabilities));
 	json_object_object_add(object, "focus",
 		json_object_new_int(focus ? focus->id : 0));
+
+	// Observe the manager actually mounted on this seat, not the shell
+	// environment or a guessed configuration value. This does not certify
+	// every client-provided cursor image or successful per-output decoding.
+	if (seat->cursor && seat->cursor->xcursor_manager) {
+		struct wlr_xcursor_manager *manager = seat->cursor->xcursor_manager;
+		json_object *cursor_theme = json_object_new_object();
+		json_object_object_add(cursor_theme, "name",
+			manager->name ? json_object_new_string(manager->name) : NULL);
+		json_object_object_add(cursor_theme, "size",
+			json_object_new_int64(manager->size));
+		json_object_object_add(object, "cursor_theme", cursor_theme);
+	} else {
+		json_object_object_add(object, "cursor_theme", NULL);
+	}
 
 	json_object *devices = json_object_new_array();
 	struct sway_seat_device *device = NULL;
