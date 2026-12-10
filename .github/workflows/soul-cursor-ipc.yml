@@ -97,4 +97,23 @@ jobs:
               SOUL_CURSOR_CI_GDB="$debugger/bin/gdb" python3 -B tests/cursor/ci_cursor_ipc_roundtrip.py rendered "$output/bin/sway" "$output/bin/swaymsg" "$mesa" "$theme/share/icons" || echo "Candidate diagnostic reproduction failed; inspect backtrace above"
             fi
           fi
+          # Both exact baseline and candidate reproduced a SIGSEGV in the
+          # llvmpipe worker while attaching a cursor. Keep the original gate
+          # mandatory; vary one graphics setting at a time for diagnosis.
+          if [[ "$baseline_rc" != 0 && "$rendered_rc" != 0 ]]; then
+            for variant in llvmpipe-single-thread softpipe; do
+              case "$variant" in
+                llvmpipe-single-thread) settings=(GALLIUM_DRIVER=llvmpipe LP_NUM_THREADS=0) ;;
+                softpipe) settings=(GALLIUM_DRIVER=softpipe) ;;
+              esac
+              variant_base_rc=0
+              variant_candidate_rc=0
+              echo "CURSOR_CI_VARIANT $variant baseline"
+              env "${settings[@]}" python3 -B tests/cursor/ci_cursor_ipc_roundtrip.py baseline "$baseline_output/bin/sway" "$baseline_output/bin/swaymsg" "$mesa" "$theme/share/icons" || variant_base_rc=$?
+              echo "CURSOR_CI_VARIANT $variant candidate"
+              env "${settings[@]}" python3 -B tests/cursor/ci_cursor_ipc_roundtrip.py rendered "$output/bin/sway" "$output/bin/swaymsg" "$mesa" "$theme/share/icons" || variant_candidate_rc=$?
+              printf 'CURSOR_CI_VARIANT_RESULTS %s baseline=%s candidate=%s\n' "$variant" "$variant_base_rc" "$variant_candidate_rc"
+              printf 'Diagnostic only: %s baseline=%s, candidate=%s (0=pass; inspect renderer log)\n' "$variant" "$variant_base_rc" "$variant_candidate_rc" >> "$GITHUB_STEP_SUMMARY"
+            done
+          fi
           test "$manager_rc" = 0 && test "$baseline_rc" = 0 && test "$rendered_rc" = 0
