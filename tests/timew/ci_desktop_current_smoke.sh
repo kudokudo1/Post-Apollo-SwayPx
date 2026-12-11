@@ -24,7 +24,9 @@ for _ in {1..60}; do
 done
 test -n "$ipc"
 for title in TIMEW-TILE TIMEW-FLOAT; do
-  "$STAGE_DIRECTOR_TEST_FOOT" --app-id=timew-capture-fixture --title="$title" --window-size-pixels=650x450 /usr/bin/sleep 30 >"$runtime/$title.log" 2>&1 &
+  # resize-by-cells=no: foot otherwise snaps floating resizes to its character
+  # grid (651x451 became 646x443), so the exact odd-size fixture never commits.
+  "$STAGE_DIRECTOR_TEST_FOOT" -o resize-by-cells=no --app-id=timew-capture-fixture --title="$title" --window-size-pixels=650x450 /usr/bin/sleep 30 >"$runtime/$title.log" 2>&1 &
   pids+=("$!")
 done
 if [[ "${TIMEW_CI_MULTI_CAPTURE:-0}" == 1 ]]; then
