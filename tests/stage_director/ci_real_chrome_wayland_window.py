@@ -1304,7 +1304,11 @@ def main() -> None:
         extra_startup = (popup_mode or
                          e.get("STAGE_DIRECTOR_CI_CHROME_SUBSURFACE") == "1" or
                          e.get("STAGE_DIRECTOR_CI_CHROME_MULTI_SIBLING") == "1")
-        startup_samples = 160 if extra_startup else 80
+        # Base lanes (hidden-focus, second-toplevel, button-grab,
+        # after-third-mask) also flaked at 80 with Chrome running (~90 pids)
+        # but no toplevel mapped yet, on otherwise unchanged code. Same
+        # bounded cold-start budget for all lanes; identity checks unchanged.
+        startup_samples = 240 if extra_startup else 160
         for _ in range(startup_samples):
             if call("systemctl", "is-active", unit, check=False) != "active":
                 logs = call("sudo", "-n", "journalctl", "-u", unit,
