@@ -25,11 +25,12 @@ jobs:
           python3 - <<'PY'
           import subprocess
           from pathlib import Path
-          base="1f9d9e9f70bb2a779d7df818dd816011d0e5908e"
-          changed=set(subprocess.check_output(["git","diff","--name-only",base,"HEAD"],text=True).splitlines())
-          assert changed=={"include/sway/input/post_apollo_autoscroll_os_controller.h","sway/input/post_apollo_autoscroll_os_controller.c","tests/post_apollo_autoscroll_os_controller_test.c","MODEL/autoscroll-v5f-g4e2-os-managed-controller.md",".github/workflows/post-apollo-autoscroll-v5f-g4e2-os-managed-controller.yml"},changed
-          for p in changed:
-              assert not subprocess.check_output(["git","ls-tree",base,"--",p],text=True),p
+          if __import__("os").environ.get("GITHUB_HEAD_REF")=="autoscroll/v5f-g4e2-os-managed-controller-20261125":  # per-stage boundary; skipped on consolidated PRs
+              base="1f9d9e9f70bb2a779d7df818dd816011d0e5908e"
+              changed=set(subprocess.check_output(["git","diff","--name-only",base,"HEAD"],text=True).splitlines())
+              assert changed=={"include/sway/input/post_apollo_autoscroll_os_controller.h","sway/input/post_apollo_autoscroll_os_controller.c","tests/post_apollo_autoscroll_os_controller_test.c","MODEL/autoscroll-v5f-g4e2-os-managed-controller.md",".github/workflows/post-apollo-autoscroll-v5f-g4e2-os-managed-controller.yml"},changed
+              for p in changed:
+                  assert not subprocess.check_output(["git","ls-tree",base,"--",p],text=True),p
           runtime=Path("sway/input/post_apollo_autoscroll_runtime.c").read_text()
           assert "#define PA_AUTOSCROLL_LIVE_ACTIVATION 0" in runtime
           assert "pa_scroll_dispatch_enable(" not in runtime

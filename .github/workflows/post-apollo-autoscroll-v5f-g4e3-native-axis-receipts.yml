@@ -56,12 +56,13 @@ jobs:
           python3 -B - <<'PY'
           import subprocess
           from pathlib import Path
-          base="beeaf0d6fa8ac2bf45da03f2f77e67203aabedf6"
-          changed=set(subprocess.check_output(["git","diff","--name-only",base,"HEAD"],text=True).splitlines())
-          expected={"tests/autoscroll/ci_v5f_g4e3_native_axis.c","tests/autoscroll/ci_v5f_g4e3_native_overlay.py","tests/autoscroll/ci_v5f_g4e3_native_trace.py","tests/autoscroll/ci_v5f_g4e3_udmabuf.sh","MODEL/autoscroll-v5f-g4e3-native-axis-receipts.md",".github/workflows/post-apollo-autoscroll-v5f-g4e3-native-axis-receipts.yml"}
-          assert changed==expected,(sorted(changed-expected),sorted(expected-changed))
-          for p in changed:
-              assert not subprocess.check_output(["git","ls-tree",base,"--",p],text=True),p
+          if __import__("os").environ.get("GITHUB_HEAD_REF")=="autoscroll/v5f-g4e3-native-axis-receipts-20261125":  # per-stage boundary; skipped on consolidated PRs
+              base="beeaf0d6fa8ac2bf45da03f2f77e67203aabedf6"
+              changed=set(subprocess.check_output(["git","diff","--name-only",base,"HEAD"],text=True).splitlines())
+              expected={"tests/autoscroll/ci_v5f_g4e3_native_axis.c","tests/autoscroll/ci_v5f_g4e3_native_overlay.py","tests/autoscroll/ci_v5f_g4e3_native_trace.py","tests/autoscroll/ci_v5f_g4e3_udmabuf.sh","MODEL/autoscroll-v5f-g4e3-native-axis-receipts.md",".github/workflows/post-apollo-autoscroll-v5f-g4e3-native-axis-receipts.yml"}
+              assert changed==expected,(sorted(changed-expected),sorted(expected-changed))
+              for p in changed:
+                  assert not subprocess.check_output(["git","ls-tree",base,"--",p],text=True),p
           cursor=Path("sway/input/cursor.c").read_text()
           runtime=Path("sway/input/post_apollo_autoscroll_runtime.c").read_text()
           bridge=Path("sway/input/post_apollo_autoscroll_guard_bridge.c").read_text()

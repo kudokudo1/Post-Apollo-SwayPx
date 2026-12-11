@@ -58,12 +58,13 @@ jobs:
           python3 -B - <<'PY'
           import subprocess
           from pathlib import Path
-          base="e03bf9b58ca0af7b569063ae4ed2664573be60b4"
-          changed=set(subprocess.check_output(["git","diff","--name-only",base,"HEAD"],text=True).splitlines())
-          expected={"tests/autoscroll/ci_v5f_g4e4_native_motion.c","tests/autoscroll/ci_v5f_g4e4_native_overlay.py","tests/autoscroll/ci_v5f_g4e4_motion_actor.c","tests/autoscroll/ci_v5f_g4e4_native_trace.py","tests/autoscroll/ci_v5f_g4e4_udmabuf.sh","MODEL/autoscroll-v5f-g4e4-native-motion-escape.md",".github/workflows/post-apollo-autoscroll-v5f-g4e4-native-motion-escape.yml"}
-          assert changed==expected,(sorted(changed-expected),sorted(expected-changed))
-          for p in changed:
-              assert not subprocess.check_output(["git","ls-tree",base,"--",p],text=True),p
+          if __import__("os").environ.get("GITHUB_HEAD_REF")=="autoscroll/v5f-g4e4-native-motion-escape-20261125":  # per-stage boundary; skipped on consolidated PRs
+              base="e03bf9b58ca0af7b569063ae4ed2664573be60b4"
+              changed=set(subprocess.check_output(["git","diff","--name-only",base,"HEAD"],text=True).splitlines())
+              expected={"tests/autoscroll/ci_v5f_g4e4_native_motion.c","tests/autoscroll/ci_v5f_g4e4_native_overlay.py","tests/autoscroll/ci_v5f_g4e4_motion_actor.c","tests/autoscroll/ci_v5f_g4e4_native_trace.py","tests/autoscroll/ci_v5f_g4e4_udmabuf.sh","MODEL/autoscroll-v5f-g4e4-native-motion-escape.md",".github/workflows/post-apollo-autoscroll-v5f-g4e4-native-motion-escape.yml"}
+              assert changed==expected,(sorted(changed-expected),sorted(expected-changed))
+              for p in changed:
+                  assert not subprocess.check_output(["git","ls-tree",base,"--",p],text=True),p
           cursor=Path("sway/input/cursor.c").read_text()
           runtime=Path("sway/input/post_apollo_autoscroll_runtime.c").read_text()
           bridge=Path("sway/input/post_apollo_autoscroll_guard_bridge.c").read_text()

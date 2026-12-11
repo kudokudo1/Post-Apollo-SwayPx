@@ -25,11 +25,12 @@ jobs:
           python3 - <<'PY'
           import subprocess
           from pathlib import Path
-          base="1a1c6823fc522666133db3fc08d5e23e7149ba98"
-          changed=set(subprocess.check_output(["git","diff","--name-only",base,"HEAD"],text=True).splitlines())
-          assert changed=={"include/sway/input/post_apollo_autoscroll_os_session.h","sway/input/post_apollo_autoscroll_os_session.c","tests/post_apollo_autoscroll_os_session_test.c","MODEL/autoscroll-v5f-g4c1-os-managed-session.md",".github/workflows/post-apollo-autoscroll-v5f-g4c1-os-managed-session.yml"},changed
-          for p in changed:
-              assert not subprocess.check_output(["git","ls-tree",base,"--",p],text=True),p
+          if __import__("os").environ.get("GITHUB_HEAD_REF")=="autoscroll/v5f-g4c1-os-managed-session-contract-20261124":  # per-stage boundary; skipped on consolidated PRs
+              base="1a1c6823fc522666133db3fc08d5e23e7149ba98"
+              changed=set(subprocess.check_output(["git","diff","--name-only",base,"HEAD"],text=True).splitlines())
+              assert changed=={"include/sway/input/post_apollo_autoscroll_os_session.h","sway/input/post_apollo_autoscroll_os_session.c","tests/post_apollo_autoscroll_os_session_test.c","MODEL/autoscroll-v5f-g4c1-os-managed-session.md",".github/workflows/post-apollo-autoscroll-v5f-g4c1-os-managed-session.yml"},changed
+              for p in changed:
+                  assert not subprocess.check_output(["git","ls-tree",base,"--",p],text=True),p
           runtime=Path("sway/input/post_apollo_autoscroll_runtime.c").read_text()
           bridge=Path("sway/input/post_apollo_autoscroll_guard_bridge.c").read_text()
           assert "#define PA_AUTOSCROLL_LIVE_ACTIVATION 0" in runtime

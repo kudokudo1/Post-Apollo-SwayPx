@@ -25,11 +25,12 @@ jobs:
           python3 - <<'PY'
           import subprocess
           from pathlib import Path
-          base="2e1aba8ca30997bd16ab1deefddc03a66c23d582"
-          changed=set(subprocess.check_output(["git","diff","--name-only",base,"HEAD"],text=True).splitlines())
-          assert changed=={"include/sway/input/post_apollo_autoscroll_os_controls.h","sway/input/post_apollo_autoscroll_os_controls.c","tests/post_apollo_autoscroll_os_controls_test.c","MODEL/autoscroll-v5f-g4d1-seat-controls.md",".github/workflows/post-apollo-autoscroll-v5f-g4d1-seat-controls.yml"},changed
-          for p in changed:
-              assert not subprocess.check_output(["git","ls-tree",base,"--",p],text=True),p
+          if __import__("os").environ.get("GITHUB_HEAD_REF")=="autoscroll/v5f-g4d1-seat-controls-20261124":  # per-stage boundary; skipped on consolidated PRs
+              base="2e1aba8ca30997bd16ab1deefddc03a66c23d582"
+              changed=set(subprocess.check_output(["git","diff","--name-only",base,"HEAD"],text=True).splitlines())
+              assert changed=={"include/sway/input/post_apollo_autoscroll_os_controls.h","sway/input/post_apollo_autoscroll_os_controls.c","tests/post_apollo_autoscroll_os_controls_test.c","MODEL/autoscroll-v5f-g4d1-seat-controls.md",".github/workflows/post-apollo-autoscroll-v5f-g4d1-seat-controls.yml"},changed
+              for p in changed:
+                  assert not subprocess.check_output(["git","ls-tree",base,"--",p],text=True),p
           runtime=Path("sway/input/post_apollo_autoscroll_runtime.c").read_text()
           assert "#define PA_AUTOSCROLL_LIVE_ACTIVATION 0" in runtime
           assert "pa_scroll_dispatch_enable(" not in runtime

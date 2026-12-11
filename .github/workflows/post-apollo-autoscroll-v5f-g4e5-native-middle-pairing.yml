@@ -61,12 +61,13 @@ jobs:
           python3 -B - <<'PY'
           import subprocess
           from pathlib import Path
-          base="6edaca0f7d4919d8a196fa090c0aeacbe4740343"
-          changed=set(subprocess.check_output(["git","diff","--name-only",base,"HEAD"],text=True).splitlines())
-          expected={"include/sway/input/post_apollo_autoscroll_os_ingress.h","sway/input/post_apollo_autoscroll_os_ingress.c","tests/autoscroll/ci_v5f_g4e5_native_middle.c","tests/autoscroll/ci_v5f_g4e5_native_overlay.py","tests/autoscroll/ci_v5f_g4e5_pair_actor.c","tests/autoscroll/ci_v5f_g4e5_native_trace.py","tests/autoscroll/ci_v5f_g4e5_udmabuf.sh","MODEL/autoscroll-v5f-g4e5-native-middle-pairing.md",".github/workflows/post-apollo-autoscroll-v5f-g4e5-native-middle-pairing.yml"}
-          assert changed==expected,(sorted(changed-expected),sorted(expected-changed))
-          for p in changed:
-              assert not subprocess.check_output(["git","ls-tree",base,"--",p],text=True),p
+          if __import__("os").environ.get("GITHUB_HEAD_REF")=="autoscroll/v5f-g4e5-native-middle-pairing-20261125":  # per-stage boundary; skipped on consolidated PRs
+              base="6edaca0f7d4919d8a196fa090c0aeacbe4740343"
+              changed=set(subprocess.check_output(["git","diff","--name-only",base,"HEAD"],text=True).splitlines())
+              expected={"include/sway/input/post_apollo_autoscroll_os_ingress.h","sway/input/post_apollo_autoscroll_os_ingress.c","tests/autoscroll/ci_v5f_g4e5_native_middle.c","tests/autoscroll/ci_v5f_g4e5_native_overlay.py","tests/autoscroll/ci_v5f_g4e5_pair_actor.c","tests/autoscroll/ci_v5f_g4e5_native_trace.py","tests/autoscroll/ci_v5f_g4e5_udmabuf.sh","MODEL/autoscroll-v5f-g4e5-native-middle-pairing.md",".github/workflows/post-apollo-autoscroll-v5f-g4e5-native-middle-pairing.yml"}
+              assert changed==expected,(sorted(changed-expected),sorted(expected-changed))
+              for p in changed:
+                  assert not subprocess.check_output(["git","ls-tree",base,"--",p],text=True),p
           cursor=Path("sway/input/cursor.c").read_text()
           runtime=Path("sway/input/post_apollo_autoscroll_runtime.c").read_text()
           bridge=Path("sway/input/post_apollo_autoscroll_guard_bridge.c").read_text()
