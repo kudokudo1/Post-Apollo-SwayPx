@@ -60,6 +60,13 @@ jobs:
               base=manifest["master"]
               changed=set(subprocess.check_output(["git","diff","--name-only",base,"HEAD"],text=True).splitlines())
               expected={x["path"] for x in manifest["imported"]}|set(manifest["adapted_paths"])
+              # Files that changed on the target branch itself since the pinned
+              # manifest base are upstream, not part of this import. Ignore them
+              # unless they are also an imported/adapted path (still checked).
+              target="origin/"+os.environ.get("GITHUB_BASE_REF","master")
+              merge_base=subprocess.check_output(["git","merge-base","HEAD",target],text=True).strip()
+              upstream=set(subprocess.check_output(["git","diff","--name-only",base,merge_base],text=True).splitlines())
+              changed={p for p in changed if p not in upstream or p in expected}
               assert changed==expected,(sorted(changed-expected),sorted(expected-changed))
               for item in manifest["imported"]:
                   line=subprocess.check_output(["git","ls-tree","HEAD","--",item["path"]],text=True).strip()
