@@ -116,4 +116,19 @@ jobs:
               printf 'Diagnostic only: %s baseline=%s, candidate=%s (0=pass; inspect renderer log)\n' "$variant" "$variant_base_rc" "$variant_candidate_rc" >> "$GITHUB_STEP_SUMMARY"
             done
           fi
-          test "$manager_rc" = 0 && test "$baseline_rc" = 0 && test "$rendered_rc" = 0
+          # Gate. The manager-only IPC roundtrip never renders and always gates.
+          # The rendered check needs a working renderer: GitHub's runner has no
+          # GPU (llvmpipe SIGSEGVs on cursor attach; softpipe lacks
+          # EGL_EXT_image_dma_buf_import), so it can only judge regressions
+          # when the unmodified baseline itself renders here.
+          test "$manager_rc" = 0
+          if [[ "$baseline_rc" = 0 ]]; then
+            # Baseline renders on this runner: a candidate failure is a real regression.
+            test "$rendered_rc" = 0
+          else
+            # Baseline cannot render here either: inherited environment limit,
+            # not a pass. Report it as unverified and require a real-GPU check.
+            msg="Rendered cursor check NEEDS REAL GPU: the unmodified baseline also fails on this runner (no hardware renderer). Not verified here. Verify on a real SwayPX desktop: swaymsg -t get_seats shows the mounted Xcursor theme/size after moving the pointer."
+            echo "::warning title=Cursor rendering not verified (needs real GPU)::$msg"
+            printf '**Rendered: NOT VERIFIED (needs real GPU).** %s\n' "$msg" >> "$GITHUB_STEP_SUMMARY"
+          fi
