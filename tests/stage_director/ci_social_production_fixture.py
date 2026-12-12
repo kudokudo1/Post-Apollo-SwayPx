@@ -231,18 +231,25 @@ def chassis_from_guest(rect):
             w + RAIL + 2 * INSET, h + 2 * INSET)
 
 
-def make_foot_config(path, color):
+def make_foot_config(path, color, flat_actor=False):
     path.write_text(
         "[main]\nfont=monospace:size=12\nresize-by-cells=no\nresize-delay-ms=0\n"
-        "[colors]\n"
-        f"background={color[0]:02x}{color[1]:02x}{color[2]:02x}\n"
-        "foreground=ffffff\n", encoding="utf-8")
+        # Foot 1.27 prints a deprecation warning INSIDE the terminal for
+        # [colors]. The v2 header witness needs unmarked flat paint.
+        + ("[colors-dark]\n" if flat_actor else "[colors]\n")
+        + f"background={color[0]:02x}{color[1]:02x}{color[2]:02x}\n"
+        "foreground=ffffff\n"
+        # Only v2's top-band fixture requires a flat color all the way to
+        # the top edge. Sway border none does not govern client decorations.
+        + ("[csd]\npreferred=none\nsize=0\nborder-width=0\n"
+           if flat_actor else ""), encoding="utf-8")
     path.chmod(0o600)
 
 
 def foot_process(foot, app_id, title, color, runtime, env):
     config = runtime / f"{app_id}.ini"
-    make_foot_config(config, color)
+    make_foot_config(config, color,
+                     flat_actor=env.get("SD_SOCIAL_HEADER_TEST_MODE")=="v2")
     return subprocess.Popen(
         [str(foot), f"--config={config}", f"--app-id={app_id}",
          f"--title={title}", "--window-size-pixels=620x450",

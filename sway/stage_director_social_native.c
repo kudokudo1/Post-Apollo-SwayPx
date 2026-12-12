@@ -58,6 +58,7 @@ struct social_pair {
 	uint64_t generation;
 	int rail;
 	int inset;
+	int header_reserve;
 	/* Gesture state is generation-scoped, not a permanent view property. */
 	struct sway_container *gesture_leader;
 	struct sway_container *gesture_follower;
@@ -314,21 +315,23 @@ void stage_director_social_native_view_lost(struct sway_view *view) {
 }
 
 static bool initial_slot(struct sway_container *host,
-		struct sway_container *guest, int rail, int inset) {
+		struct sway_container *guest, int rail, int inset, int header_reserve) {
 	if (rail < 40 || rail > 500 || inset < 0 || inset > 20 ||
 			host->pending.width < rail + 260 ||
 			host->pending.height < 260 ||
+			(header_reserve != 0 && header_reserve != 56) ||
+			host->pending.height < header_reserve + 2 * inset + 200 ||
 			guest->pending.width < 200 || guest->pending.height < 200 ||
 			host->pending.workspace != guest->pending.workspace ||
 			host->pending.fullscreen_mode != FULLSCREEN_NONE ||
 			guest->pending.fullscreen_mode != FULLSCREEN_NONE)
 		return false;
 	return fabs(guest->pending.x - host->pending.x - rail - inset) <= 1 &&
-		fabs(guest->pending.y - host->pending.y - inset) <= 1 &&
+		fabs(guest->pending.y - host->pending.y - inset - header_reserve) <= 1 &&
 		fabs(guest->pending.width - host->pending.width + rail +
 			2 * inset) <= 1 &&
 		fabs(guest->pending.height - host->pending.height +
-			2 * inset) <= 1;
+			2 * inset + header_reserve) <= 1;
 }
 
 static bool find_by_id(struct sway_container *con, void *user) {
@@ -376,24 +379,32 @@ struct cmd_results *cmd_stage_director_social(int argc, char **argv) {
 			pair.generation && identity_current() ? NULL :
 			"Stage Director Social has no current native pair");
 	}
-	if (argc != 5 || strcmp(argv[0], "pair"))
+	/* Capability probe is read-only and independent of pair existence. */
+	if (argc == 2 && !strcmp(argv[0], "supports") &&
+			!strcmp(argv[1], "header-v2"))
+		return cmd_results_new(CMD_SUCCESS, NULL);
+	const bool v2 = argc == 6 && !strcmp(argv[0], "pair_v2");
+	const bool v1 = argc == 5 && !strcmp(argv[0], "pair");
+	if (!v1 && !v2)
 		return cmd_results_new(CMD_INVALID,
 			"Expected: stage_director_social pair <host-id> <guest-id> "
-			"<rail-width> <inset> | status | clear");
+			"<rail-width> <inset> | pair_v2 <host-id> <guest-id> "
+			"<rail-width> <inset> 56 | supports header-v2 | status | clear");
 
 	size_t host_id=0, guest_id=0;
-	int rail=0, inset=0;
+	int rail=0, inset=0, header_reserve=0;
 	if (!positive_id(argv[1], &host_id) ||
 			!positive_id(argv[2], &guest_id) ||
 			host_id == guest_id ||
 			!bounded_int(argv[3], &rail, 40, 500) ||
-			!bounded_int(argv[4], &inset, 0, 20))
+			!bounded_int(argv[4], &inset, 0, 20) ||
+			(v2 && !bounded_int(argv[5], &header_reserve, 56, 56)))
 		return cmd_results_new(CMD_INVALID, "Invalid Social pair arguments");
 
 	struct sway_container *host = exact_container(host_id);
 	struct sway_container *guest = exact_container(guest_id);
 	if (!exact_host(host) || !exact_guest(guest) ||
-			!initial_slot(host, guest, rail, inset))
+			!initial_slot(host, guest, rail, inset, header_reserve))
 		return cmd_results_new(CMD_FAILURE,
 			"Social host/guest not exact mapped and docked floating XDG views");
 
@@ -406,7 +417,8 @@ struct cmd_results *cmd_stage_director_social(int argc, char **argv) {
 		return cmd_results_new(CMD_FAILURE, "Untrusted Social native pair");
 
 	if (pair.generation && pair.host == host && pair.guest == guest &&
-			pair.rail == rail && pair.inset == inset && identity_current())
+			pair.rail == rail && pair.inset == inset &&
+			pair.header_reserve == header_reserve && identity_current())
 		return cmd_results_new(CMD_SUCCESS, NULL);
 
 	revoke("replace-current");
@@ -418,7 +430,7 @@ struct cmd_results *cmd_stage_director_social(int argc, char **argv) {
 		.host_client = hc, .guest_client = gc,
 		.workspace = host->pending.workspace,
 		.generation = ++last_generation,
-		.rail = rail, .inset = inset,
+		.rail = rail, .inset = inset, .header_reserve = header_reserve,
 	};
 	/* The guest must paint above an opaque Quickshell chassis. */
 	container_raise_floating(guest);
@@ -488,8 +500,8 @@ bool stage_director_social_native_move(struct sway_container *leader,
 		? leader->pending.x + pair.rail + pair.inset
 		: leader->pending.x - pair.rail - pair.inset;
 	const double y = leader == pair.host
-		? leader->pending.y + pair.inset
-		: leader->pending.y - pair.inset;
+		? leader->pending.y + pair.inset + pair.header_reserve
+		: leader->pending.y - pair.inset - pair.header_reserve;
 	container_floating_move_to(other, x, y);
 	return true;
 }
@@ -509,17 +521,26 @@ bool stage_director_social_native_resize(struct sway_container *leader,
 	double x, y, width, height;
 	if (leader == pair.host) {
 		x = leader->pending.x + pair.rail + pair.inset;
-		y = leader->pending.y + pair.inset;
+		y = leader->pending.y + pair.inset + pair.header_reserve;
 		width = leader->pending.width - pair.rail - 2 * pair.inset;
-		height = leader->pending.height - 2 * pair.inset;
+		height = leader->pending.height - 2 * pair.inset - pair.header_reserve;
 	} else {
 		x = leader->pending.x - pair.rail - pair.inset;
-		y = leader->pending.y - pair.inset;
+		y = leader->pending.y - pair.inset - pair.header_reserve;
 		width = leader->pending.width + pair.rail + 2 * pair.inset;
-		height = leader->pending.height + 2 * pair.inset;
+		height = leader->pending.height + 2 * pair.inset + pair.header_reserve;
 	}
+	/* v2 preserves admission minima for either resize leader. */
+	const double host_width = leader == pair.host ? leader->pending.width : width;
+	const double host_height = leader == pair.host ? leader->pending.height : height;
+	const double guest_width = leader == pair.guest ? leader->pending.width : width;
+	const double guest_height = leader == pair.guest ? leader->pending.height : height;
 	if (width < 200 || height < 200 || !isfinite(x) || !isfinite(y) ||
-			!isfinite(width) || !isfinite(height)) {
+			!isfinite(width) || !isfinite(height) ||
+			(pair.header_reserve && (host_width < pair.rail + 260 ||
+				host_height < 260 || guest_width < 200 || guest_height < 200 ||
+				!isfinite(host_width) || !isfinite(host_height) ||
+				!isfinite(guest_width) || !isfinite(guest_height)))) {
 		revoke("resize-constraints");
 		return false;
 	}

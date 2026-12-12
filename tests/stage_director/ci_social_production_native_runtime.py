@@ -55,11 +55,58 @@ def gesture(swaymsg,ipc,env,leader_id,leader_app,proc,kind,dx,dy,during=None):
         command(swaymsg,ipc,env,"seat - cursor ci-social-end 1")
 
 
+def capture_header(grim,path,env,outer,slot,samples,reserve):
+    """Witness occupancy, not an assumed absolute color at the top edge.
+
+    Keep every existing fixed-color assertion. For v2 independently
+    identify the host rail and guest interior in this same screenshot,
+    then compare the exposed header with the exposed rail at the same y.
+    No retries, no changes to the existing pixel tolerance or capture
+    timing. A matching black/guest/other reference is not sufficient.
+    """
+    if not reserve:
+        return b.capture(grim,path,env,samples)
+    x,y,w,h=outer
+    gx,gy,gw,gh=slot
+    b.capture(grim,path,env,samples+[
+        ("host_rail_reference",(x+25,y+140),b.HOST_COLOR),
+        ("guest_interior_reference",(gx+170,gy+140),b.GUEST_COLOR),
+    ])
+    pixels=path.read_bytes()
+    def distance(a,b):
+        return max(abs(i-j) for i,j in zip(a,b))
+    for dy in (14,28,42):
+        reference=b.ppm_pixel(pixels,x+25,y+dy)
+        host_distance=distance(reference,b.HOST_COLOR)
+        if any(distance(reference,color)<=host_distance+50
+               for color in (b.GUEST_COLOR,b.OTHER_COLOR,(0,0,0))):
+            raise RuntimeError("SD_SOCIAL_HEADER_REFERENCE_NOT_HOST "
+                               f"dy={dy} reference={reference}")
+        for dx in (220,440,660):
+            actual=b.ppm_pixel(pixels,x+dx,y+dy)
+            if distance(actual,reference)>8:
+                raise RuntimeError("SD_SOCIAL_HEADER_OCCUPANCY_MISMATCH "
+                                   f"at={x+dx},{y+dy} actual={actual} "
+                                   f"same_row_host={reference}")
+    print("SD_SOCIAL_HEADER_OCCUPANCY PASS samples=9 same_frame=1 "
+          "host_and_guest_reference=PASS",flush=True)
+
+
 def main():
     if (os.environ.get("STAGE_DIRECTOR_CI_SOCIAL_NATIVE_MOVE")!="1" or
             os.environ.get("STAGE_DIRECTOR_CI_SOCIAL_REAL_PAIR")!="1" or
             os.environ.get("GITHUB_ACTIONS")!="true"):
         raise RuntimeError("BLOCKED_SD_SOCIAL_PRODUCTION_TEST_NOT_CI")
+    mode=os.environ.get("SD_SOCIAL_HEADER_TEST_MODE", "v1")
+    if mode not in ("v1", "v2"):
+        raise RuntimeError("INVALID_SOCIAL_HEADER_TEST_MODE")
+    reserve=56 if mode=="v2" else 0
+    def guest_from_chassis(rect):
+        x,y,w,h=b.guest_from_chassis(rect)
+        return x,y+reserve,w,h-reserve
+    def pair_command(h,g):
+        return (f"stage_director_social pair_v2 {h} {g} 110 1 56"
+                if reserve else f"stage_director_social pair {h} {g} 110 1")
     sway,swaymsg,foot,grim,mesa=b.guard()
     runtime=Path(tempfile.mkdtemp(prefix="social-production-native-",
                                   dir=os.environ["RUNNER_TEMP"]))
@@ -98,17 +145,51 @@ def main():
         compositor=subprocess.Popen([str(sway),"-d","-c",str(config)],
             stdout=log,stderr=subprocess.STDOUT,env=env)
         ipc=display=None
-        for _ in range(160):
+        # A bound socket is not proof that the event loop is serving IPC:
+        # output creation and cursor theme loading can still be in progress.
+        # Keep the original startup budget (160 * 70ms); retry only this
+        # read-only readiness probe, before launching any test actors.
+        deadline=time.monotonic()+160*0.07
+        last_probe="private sockets not bound"
+        while time.monotonic()<deadline:
             if compositor.poll() is not None:
-                raise RuntimeError("SD_SOCIAL_PRODUCTION_SWAY_EXITED")
+                raise RuntimeError("SD_SOCIAL_PRODUCTION_SWAY_EXITED "
+                                   f"code={compositor.returncode}")
             sockets=[q for q in runtime.glob("wayland-*") if q.is_socket()]
             ipcs=[q for q in runtime.glob("sway-ipc.*.sock") if q.is_socket()]
             if len(sockets)==1 and len(ipcs)==1:
-                display,ipc=sockets[0],ipcs[0]
-                break
-            time.sleep(0.07)
+                remaining=deadline-time.monotonic()
+                if remaining<=0:
+                    break
+                try:
+                    probe=subprocess.run(
+                        [str(swaymsg),"-s",str(ipcs[0]),"-r","-t","get_tree"],
+                        env=env,capture_output=True,text=True,
+                        timeout=min(1.0,remaining),check=False)
+                except subprocess.TimeoutExpired:
+                    last_probe="startup get_tree timed out"
+                else:
+                    if probe.returncode==0:
+                        tree=json.loads(probe.stdout)
+                        if not isinstance(tree,dict) or tree.get("type")!="root":
+                            raise RuntimeError("SD_SOCIAL_PRODUCTION_INVALID_STARTUP_TREE")
+                        outputs=[n for n in b.walk(tree)
+                                 if n.get("type")=="output"
+                                 and n.get("name")=="HEADLESS-1"]
+                        if (len(outputs)==1
+                                and outputs[0].get("rect",{}).get("width")==1920
+                                and outputs[0].get("rect",{}).get("height")==1080
+                                and any(n.get("type")=="workspace" for n in b.walk(outputs[0]))):
+                            display,ipc=sockets[0],ipcs[0]
+                            break
+                        last_probe="headless output/workspace not ready"
+                    else:
+                        last_probe=probe.stderr[-600:]
+            time.sleep(min(0.07,max(0.0,deadline-time.monotonic())))
         if not display or not ipc:
-            raise RuntimeError("SD_SOCIAL_PRODUCTION_NO_PRIVATE_SOCKETS")
+            raise RuntimeError("SD_SOCIAL_PRODUCTION_IPC_NOT_READY "+last_probe)
+        print("SD_SOCIAL_PRODUCTION_READY mode="+mode+
+              " private_output=1920x1080 ipc_tree=PASS",flush=True)
         env["WAYLAND_DISPLAY"]=display.name
         host_id="sd-ci-social-host";guest_id="dev.vencord.Vesktop";other_id="sd-ci-social-unrelated"
         host=b.foot_process(foot,host_id,"QS_SOCIAL_MENU",
@@ -125,7 +206,7 @@ def main():
             ids[app]=n["id"]
         hc,gc,uc=ids[host_id],ids[guest_id],ids[other_id]
         outer=(120,110,1000,700)
-        slot=b.guest_from_chassis(outer)
+        slot=guest_from_chassis(outer)
         other=(1520,660,310,240)
         for app,rect in ((host_id,outer),(guest_id,slot),(other_id,other)):
             b.locate(swaymsg,ipc,env,ids[app],rect)
@@ -133,12 +214,35 @@ def main():
                               (other_id,unrelated,other)):
             b.wait_for(swaymsg,ipc,env,app,proc.pid,rect)
 
+        if reserve:
+            # Independent unpaired baseline: explicitly focus the exact
+            # guest first, since unpaired stack order is not yet owned by
+            # native grouping. Do not focus/raise again after pair admission.
+            command(swaymsg,ipc,env,f'[con_id="{gc}"] focus')
+            b.wait_for(swaymsg,ipc,env,host_id,host.pid,outer)
+            b.wait_for(swaymsg,ipc,env,guest_id,guest.pid,slot)
+            capture_header(grim,runtime/"header-unpaired-baseline.ppm",env,
+                           outer,slot,[],reserve)
+            print("SD_SOCIAL_HEADER_FLAT_ACTOR_BASELINE PASS",flush=True)
         command(swaymsg,ipc,env,"stage_director_social status",False)
-        command(swaymsg,ipc,env,
-                f"stage_director_social pair {hc} {uc} 110 1",False)
-        command(swaymsg,ipc,env,
-                f"stage_director_social pair {hc} {gc} 110 1")
+        command(swaymsg,ipc,env,"stage_director_social supports header-v2")
+        command(swaymsg,ipc,env,"stage_director_social status",False)
+        command(swaymsg,ipc,env,"stage_director_social supports unknown",False)
+        command(swaymsg,ipc,env,pair_command(hc,uc),False)
+        for invalid in (0,55,57,999):
+            command(swaymsg,ipc,env,
+                    f"stage_director_social pair_v2 {hc} {gc} 110 1 {invalid}",False)
+        wrong_version=(f"stage_director_social pair {hc} {gc} 110 1"
+                       if reserve else f"stage_director_social pair_v2 {hc} {gc} 110 1 56")
+        command(swaymsg,ipc,env,wrong_version,False)
+        command(swaymsg,ipc,env,"stage_director_social status",False)
+        command(swaymsg,ipc,env,pair_command(hc,gc))
         command(swaymsg,ipc,env,"stage_director_social status")
+        command(swaymsg,ipc,env,wrong_version,False)
+        command(swaymsg,ipc,env,"stage_director_social status")
+        if reserve:
+            capture_header(grim,runtime/"header-admission.ppm",env,
+                           outer,slot,[],reserve)
         print("SD_SOCIAL_PRODUCTION_NATIVE_PAIR accepted=1 "
               "exact_mapped_XDG=1 distinct_clients=1",flush=True)
 
@@ -150,14 +254,14 @@ def main():
         command(swaymsg,ipc,env,"animation_duration_ms 3000")
         old_guest_right=slot[0]+slot[2]
         moved_outer=(outer[0]+160,outer[1]+20,*outer[2:])
-        moved_slot=b.guest_from_chassis(moved_outer)
+        moved_slot=guest_from_chassis(moved_outer)
         def during_host_move():
             b.wait_for(swaymsg,ipc,env,host_id,host.pid,moved_outer)
             b.wait_for(swaymsg,ipc,env,guest_id,guest.pid,moved_slot)
-            b.capture(grim,runtime/"host-move-in-flight.ppm",env,[
+            capture_header(grim,runtime/"host-move-in-flight.ppm",env,moved_outer,moved_slot,[
                 ("moving_rail",(moved_outer[0]+25,moved_outer[1]+140),b.HOST_COLOR),
                 ("no_guest_move_trail",(old_guest_right+90,moved_slot[1]+140),b.GUEST_COLOR),
-            ])
+            ],reserve)
             command(swaymsg,ipc,env,"stage_director_social status")
         gesture(swaymsg,ipc,env,hc,host_id,host,"move",160,20,
                 during=during_host_move)
@@ -178,7 +282,7 @@ def main():
 
         gesture(swaymsg,ipc,env,gc,guest_id,guest,"move",-15,12)
         outer=(outer[0]-15,outer[1]+12,*outer[2:])
-        slot=b.guest_from_chassis(outer)
+        slot=guest_from_chassis(outer)
         b.wait_for(swaymsg,ipc,env,host_id,host.pid,outer)
         b.wait_for(swaymsg,ipc,env,guest_id,guest.pid,slot)
         print("SD_SOCIAL_PRODUCTION_NATIVE_GUEST_MOVE geometry=PASS",
@@ -187,14 +291,14 @@ def main():
         command(swaymsg,ipc,env,"animation_duration_ms 3000")
         old_guest_right=slot[0]+slot[2]
         resized_outer=(outer[0],outer[1],outer[2]+160,outer[3]+80)
-        resized_slot=b.guest_from_chassis(resized_outer)
+        resized_slot=guest_from_chassis(resized_outer)
         def during_host_resize():
             b.wait_for(swaymsg,ipc,env,host_id,host.pid,resized_outer)
             b.wait_for(swaymsg,ipc,env,guest_id,guest.pid,resized_slot)
-            b.capture(grim,runtime/"host-resize-in-flight.ppm",env,[
+            capture_header(grim,runtime/"host-resize-in-flight.ppm",env,resized_outer,resized_slot,[
                 ("resizing_rail",(resized_outer[0]+25,resized_outer[1]+140),b.HOST_COLOR),
                 ("no_guest_resize_trail",(old_guest_right+90,resized_slot[1]+140),b.GUEST_COLOR),
-            ])
+            ],reserve)
             command(swaymsg,ipc,env,"stage_director_social status")
         gesture(swaymsg,ipc,env,hc,host_id,host,"resize",160,80,
                 during=during_host_resize)
@@ -214,7 +318,7 @@ def main():
 
         gesture(swaymsg,ipc,env,gc,guest_id,guest,"resize",-20,-15)
         outer=(outer[0],outer[1],outer[2]-20,outer[3]-15)
-        slot=b.guest_from_chassis(outer)
+        slot=guest_from_chassis(outer)
         b.wait_for(swaymsg,ipc,env,host_id,host.pid,outer)
         b.wait_for(swaymsg,ipc,env,guest_id,guest.pid,slot)
         b.wait_for(swaymsg,ipc,env,other_id,unrelated.pid,other)
@@ -227,18 +331,18 @@ def main():
         # must cover the newly exposed guest area, not reveal desktop pixels.
         # A 160px expansion makes the old/new boundary unambiguous.
         delayed_outer=(outer[0],outer[1],outer[2]+160,outer[3]+80)
-        delayed_slot=b.guest_from_chassis(delayed_outer)
+        delayed_slot=guest_from_chassis(delayed_outer)
         old_right=slot[0]+slot[2]
         guest.send_signal(signal.SIGSTOP)
         try:
             def during_delayed_resize():
                 b.wait_for(swaymsg,ipc,env,host_id,host.pid,delayed_outer)
                 b.wait_for(swaymsg,ipc,env,guest_id,guest.pid,delayed_slot)
-                b.capture(grim,runtime/"slow-guest-resize-in-flight.ppm",env,[
+                capture_header(grim,runtime/"slow-guest-resize-in-flight.ppm",env,delayed_outer,delayed_slot,[
                     ("slow_guest_new_edge",(old_right+80,slot[1]+180),b.GUEST_COLOR),
                     ("slow_guest_old_area",(slot[0]+220,slot[1]+180),b.GUEST_COLOR),
                     ("slow_guest_other_unchanged",(other[0]+125,other[1]+110),b.OTHER_COLOR),
-                ])
+                ],reserve)
                 command(swaymsg,ipc,env,"stage_director_social status")
             gesture(swaymsg,ipc,env,hc,host_id,host,"resize",160,80,
                     during=during_delayed_resize)
@@ -275,12 +379,12 @@ def main():
             raise RuntimeError("SD_SOCIAL_PRODUCTION_STALE_ID_REUSED")
         command(swaymsg,ipc,env,"stage_director_social status",False)
         command(swaymsg,ipc,env,
-                f"stage_director_social pair {hc} {gc} 110 1",False)
-        b.locate(swaymsg,ipc,env,new["id"],b.guest_from_chassis(outer))
+                pair_command(hc,gc),False)
+        b.locate(swaymsg,ipc,env,new["id"],guest_from_chassis(outer))
         b.wait_for(swaymsg,ipc,env,replacement_id,replacement.pid,
-                   b.guest_from_chassis(outer))
+                   guest_from_chassis(outer))
         command(swaymsg,ipc,env,
-                f'stage_director_social pair {hc} {new["id"]} 110 1')
+                pair_command(hc,new["id"]))
         # The pair IPC may succeed before the new mapped XDG guest's
         # current workspace catches up with its pending state. Verify the
         # same admitted pair becomes current, without retrying admission.
@@ -305,10 +409,19 @@ def main():
         print("SD_SOCIAL_PRODUCTION_NATIVE final=PASS "
               "actual_production_seatops=1 bi_directional_move_resize=1 "
               "real_XDG_pixels=PASS replacement_rejected=1 "
+              f"header_mode={mode} reserve={reserve} "
               "physical_mouse=NOT_TESTED live_desktop=UNCHANGED",
               flush=True)
     except Exception:
         log.flush()
+        # Retain actual failed witness, not just its first mismatching pixel.
+        # Only CI-owned synthetic terminal screenshots and compositor log.
+        evidence=Path(os.environ["RUNNER_TEMP"])/("sd-social-native-evidence-"+mode)
+        evidence.mkdir(mode=0o700,exist_ok=True)
+        for artifact in runtime.glob("*.ppm"):
+            if artifact.is_file() and not artifact.is_symlink():
+                shutil.copyfile(artifact,evidence/artifact.name)
+        shutil.copyfile(runtime/"sway.log",evidence/"sway.log")
         try:
             print((runtime/"sway.log").read_text(
                 encoding="utf-8",errors="replace")[-8500:],file=sys.stderr)
