@@ -1,4 +1,5 @@
 #include <errno.h>
+#include <limits.h>
 #include <stdlib.h>
 #include <string.h>
 #include "sway/commands.h"
@@ -15,16 +16,17 @@ static struct cmd_results *set_cursor_theme(int argc, char **argv, bool reset_de
 	}
 
 	const char *theme_name = argv[0];
-	
+
 	unsigned size = 24;
 
 	if (argc == 2) {
 		char *end;
 		errno = 0;
 		unsigned long parsed = strtoul(argv[1], &end, 10);
-		if (errno || end == argv[1] || *end || parsed < 1 || parsed > 512) {
+		if (errno || end == argv[1] || *end || parsed < 1 || parsed > (reset_default ? 512UL : (unsigned long)INT_MAX)) {
 			return cmd_results_new(
-				CMD_INVALID, "Expected a cursor size from 1 to 512");
+				CMD_INVALID, reset_default ? "Expected a cursor size from 1 to 512" :
+				"Expected a positive integer size");
 		}
 		size = parsed;
 	}
