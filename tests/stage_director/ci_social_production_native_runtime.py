@@ -401,6 +401,48 @@ def main():
                 time.sleep(0.07)
         print("SD_SOCIAL_PRODUCTION_NATIVE_REPLACEMENT "
               "old_id=DENIED new_exact_pair=PASS",flush=True)
+        if reserve:
+            # Verify exact owner correlation against the real compositor,
+            # after the existing v2 native lifecycle has already passed.
+            command(swaymsg,ipc,env,"stage_director_social supports header-owner-v2")
+            token_a="a"*32
+            token_b="b"*32
+            def owned(op,token,h=hc,g=new["id"],rail=110,inset=1,top=56,ok=True):
+                command(swaymsg,ipc,env,
+                        f"stage_director_social {op}_owned_v2 {h} {g} {rail} {inset} {top} {token}",ok)
+            owned("status",token_a,ok=False)
+            owned("clear",token_a,ok=False)
+            owned("pair",token_a,ok=False)  # Unowned current pair cannot be displaced.
+            command(swaymsg,ipc,env,"stage_director_social status")
+            command(swaymsg,ipc,env,"stage_director_social clear")
+            owned("pair","a"*31,ok=False)
+            owned("pair","A"*32,ok=False)
+            owned("pair",token_a)
+            owned("status",token_a)
+            owned("pair",token_a)  # exact idempotence
+            for mutation in (dict(g=gc),dict(h=uc),dict(rail=111),
+                             dict(inset=2),dict(top=55)):
+                owned("status",token_a,ok=False,**mutation)
+                owned("clear",token_a,ok=False,**mutation)
+            owned("status",token_b,ok=False)
+            owned("clear",token_b,ok=False)
+            owned("pair",token_b,ok=False)
+            owned("status",token_a)
+            owned("clear",token_a)
+            owned("status",token_a,ok=False)
+            owned("pair",token_b)
+            owned("status",token_a,ok=False)
+            owned("clear",token_a,ok=False)
+            owned("status",token_b)
+            # Legacy explicit clear remains a privileged override; the old
+            # receipt must fail, even after re-pairing the same window IDs.
+            command(swaymsg,ipc,env,"stage_director_social clear")
+            command(swaymsg,ipc,env,pair_command(hc,new["id"]))
+            owned("status",token_b,ok=False)
+            owned("clear",token_b,ok=False)
+            command(swaymsg,ipc,env,"stage_director_social status")
+            print("SD_SOCIAL_OWNER_CORRELATION PASS stale_token=DENIED "
+                  "wrong_key=DENIED conditional_clear=PASS legacy_override=PASS",flush=True)
         log.flush()
         output_log=(runtime/"sway.log").read_text(
             encoding="utf-8",errors="replace")
