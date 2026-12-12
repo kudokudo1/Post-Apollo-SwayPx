@@ -214,6 +214,12 @@ def main():
                               (other_id,unrelated,other)):
             b.wait_for(swaymsg,ipc,env,app,proc.pid,rect)
 
+        if reserve:
+            # Independent unpaired baseline: establish fixture paint before
+            # exercising pairing. No compositor command is inferred from color.
+            capture_header(grim,runtime/"header-unpaired-baseline.ppm",env,
+                           outer,slot,[],reserve)
+            print("SD_SOCIAL_HEADER_FLAT_ACTOR_BASELINE PASS",flush=True)
         command(swaymsg,ipc,env,"stage_director_social status",False)
         command(swaymsg,ipc,env,"stage_director_social supports header-v2")
         command(swaymsg,ipc,env,"stage_director_social status",False)
@@ -404,6 +410,14 @@ def main():
               flush=True)
     except Exception:
         log.flush()
+        # Retain actual failed witness, not just its first mismatching pixel.
+        # Only CI-owned synthetic terminal screenshots and compositor log.
+        evidence=Path(os.environ["RUNNER_TEMP"])/("sd-social-native-evidence-"+mode)
+        evidence.mkdir(mode=0o700,exist_ok=True)
+        for artifact in runtime.glob("*.ppm"):
+            if artifact.is_file() and not artifact.is_symlink():
+                shutil.copyfile(artifact,evidence/artifact.name)
+        shutil.copyfile(runtime/"sway.log",evidence/"sway.log")
         try:
             print((runtime/"sway.log").read_text(
                 encoding="utf-8",errors="replace")[-8500:],file=sys.stderr)

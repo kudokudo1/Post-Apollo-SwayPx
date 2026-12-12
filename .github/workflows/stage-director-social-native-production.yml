@@ -116,3 +116,11 @@ jobs:
           set -euo pipefail
           bash tests/stage_director/ci_social_production_udmabuf.sh
           test -z "$(git status --porcelain)"
+      - name: Retain failed synthetic actor pixel evidence
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: social-native-evidence-${{ matrix.protocol }}
+          path: ${{ runner.temp }}/sd-social-native-evidence-${{ matrix.protocol }}/
+          if-no-files-found: warn
+          retention-days: 7
