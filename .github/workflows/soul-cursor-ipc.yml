@@ -3,6 +3,11 @@ on:
   pull_request:
     paths:
       - 'sway/ipc-json.c'
+      - 'include/sway/config.h'
+      - 'include/sway/commands.h'
+      - 'sway/config/seat.c'
+      - 'sway/commands/seat.c'
+      - 'sway/sway-input.5.scd'
       - 'sway/input/seat.c'
       - 'sway/commands/seat/xcursor_theme.c'
       - 'tests/cursor/**'
