@@ -389,21 +389,32 @@ struct cmd_results *cmd_stage_director_social(int argc, char **argv) {
 	/* Capability probe is read-only and independent of pair existence. */
 	if (argc == 2 && !strcmp(argv[0], "supports") &&
 			(!strcmp(argv[1], "header-v2") ||
-			 !strcmp(argv[1], "header-owner-v2")))
+			 !strcmp(argv[1], "header-owner-v2") ||
+			 !strcmp(argv[1], "legacy-owner-v1")))
 		return cmd_results_new(CMD_SUCCESS, NULL);
-	const bool owned_admit = argc == 7 && !strcmp(argv[0], "pair_owned_v2");
-	const bool owned_status = argc == 7 && !strcmp(argv[0], "status_owned_v2");
-	const bool owned_clear = argc == 7 && !strcmp(argv[0], "clear_owned_v2");
-	const bool owned = owned_admit || owned_status || owned_clear;
-	const bool v2 = owned || (argc == 6 && !strcmp(argv[0], "pair_v2"));
-	const bool v1 = argc == 5 && !strcmp(argv[0], "pair");
+	const bool owned_v1 = argc == 7 &&
+		(!strcmp(argv[0], "pair_owned_v1") ||
+		 !strcmp(argv[0], "status_owned_v1") ||
+		 !strcmp(argv[0], "clear_owned_v1"));
+	const bool owned_v2 = argc == 7 &&
+		(!strcmp(argv[0], "pair_owned_v2") ||
+		 !strcmp(argv[0], "status_owned_v2") ||
+		 !strcmp(argv[0], "clear_owned_v2"));
+	const bool owned = owned_v1 || owned_v2;
+	const bool owned_admit = owned && !strncmp(argv[0], "pair_", 5);
+	const bool owned_status = owned && !strncmp(argv[0], "status_", 7);
+	const bool owned_clear = owned && !strncmp(argv[0], "clear_", 6);
+	const bool v2 = owned_v2 || (argc == 6 && !strcmp(argv[0], "pair_v2"));
+	const bool v1 = owned_v1 || (argc == 5 && !strcmp(argv[0], "pair"));
 	if (!v1 && !v2)
 		return cmd_results_new(CMD_INVALID,
 			"Expected: stage_director_social pair <host-id> <guest-id> "
 			"<rail-width> <inset> | pair_v2 <host-id> <guest-id> "
 			"<rail-width> <inset> 56 | pair_owned_v2/status_owned_v2/"
 			"clear_owned_v2 <host-id> <guest-id> <rail-width> <inset> 56 <token>"
-			" | supports header-v2/header-owner-v2 | status | clear");
+			" | pair_owned_v1/status_owned_v1/clear_owned_v1 "
+			"<host-id> <guest-id> <rail-width> <inset> 0 <token>"
+			" | supports header-v2/header-owner-v2/legacy-owner-v1 | status | clear");
 
 	size_t host_id=0, guest_id=0;
 	int rail=0, inset=0, header_reserve=0;
@@ -413,6 +424,7 @@ struct cmd_results *cmd_stage_director_social(int argc, char **argv) {
 			!bounded_int(argv[3], &rail, 40, 500) ||
 			!bounded_int(argv[4], &inset, 0, 20) ||
 			(v2 && !bounded_int(argv[5], &header_reserve, 56, 56)) ||
+			(owned_v1 && !bounded_int(argv[5], &header_reserve, 0, 0)) ||
 			(owned && !valid_owner_token(argv[6])))
 		return cmd_results_new(CMD_INVALID, "Invalid Social pair arguments");
 
