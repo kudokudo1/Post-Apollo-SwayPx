@@ -109,5 +109,6 @@ jobs:
       - name: Verify production native pair, actual seatops and compositor pixels
         run: |
           set -euo pipefail
-          bash tests/stage_director/ci_social_production_udmabuf.sh
+          SD_SOCIAL_HEADER_TEST_MODE=v1 bash tests/stage_director/ci_social_production_udmabuf.sh
+          SD_SOCIAL_HEADER_TEST_MODE=v2 bash tests/stage_director/ci_social_production_udmabuf.sh
           test -z "$(git status --porcelain)"
