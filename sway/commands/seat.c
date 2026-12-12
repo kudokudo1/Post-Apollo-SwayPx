@@ -24,6 +24,7 @@ static const struct cmd_handler seat_handlers[] = {
 	{ "pointer_constraint", seat_cmd_pointer_constraint },
 	{ "shortcuts_inhibitor", seat_cmd_shortcuts_inhibitor },
 	{ "xcursor_theme", seat_cmd_xcursor_theme },
+	{ "xcursor_theme_reset", seat_cmd_xcursor_theme_reset },
 };
 
 static struct cmd_results *action_handlers(int argc, char **argv) {
