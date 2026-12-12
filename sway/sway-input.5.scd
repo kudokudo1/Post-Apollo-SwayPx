@@ -320,6 +320,13 @@ correct seat.
 	XWayland, and exported through the _XCURSOR_THEME_ and
 	_XCURSOR_SIZE_ environment variables.
 
+*seat* <name> xcursor_theme_reset [<size>]
+	Restore the unnamed system-default XCursor manager, using size 24
+	unless an explicit size from 1 to 512 is provided. This is distinct
+	from setting a theme literally named default. The default seat's
+	inherited XCURSOR_THEME environment value is restored; existing
+	client-owned cursor images may remain unchanged.
+
 # SEE ALSO
 
 *sway*(5) *sway-output*(5) *xkeyboard-config*(7)
