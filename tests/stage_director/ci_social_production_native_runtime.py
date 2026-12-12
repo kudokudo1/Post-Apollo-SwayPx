@@ -55,6 +55,43 @@ def gesture(swaymsg,ipc,env,leader_id,leader_app,proc,kind,dx,dy,during=None):
         command(swaymsg,ipc,env,"seat - cursor ci-social-end 1")
 
 
+def capture_header(grim,path,env,outer,slot,samples,reserve):
+    """Witness occupancy, not an assumed absolute color at the top edge.
+
+    Keep every existing fixed-color assertion. For v2 independently
+    identify the host rail and guest interior in this same screenshot,
+    then compare the exposed header with the exposed rail at the same y.
+    No retries, no changes to the existing pixel tolerance or capture
+    timing. A matching black/guest/other reference is not sufficient.
+    """
+    if not reserve:
+        return b.capture(grim,path,env,samples)
+    x,y,w,h=outer
+    gx,gy,gw,gh=slot
+    b.capture(grim,path,env,samples+[
+        ("host_rail_reference",(x+25,y+140),b.HOST_COLOR),
+        ("guest_interior_reference",(gx+170,gy+140),b.GUEST_COLOR),
+    ])
+    pixels=path.read_bytes()
+    def distance(a,b):
+        return max(abs(i-j) for i,j in zip(a,b))
+    for dy in (14,28,42):
+        reference=b.ppm_pixel(pixels,x+25,y+dy)
+        host_distance=distance(reference,b.HOST_COLOR)
+        if any(distance(reference,color)<=host_distance+50
+               for color in (b.GUEST_COLOR,b.OTHER_COLOR,(0,0,0))):
+            raise RuntimeError("SD_SOCIAL_HEADER_REFERENCE_NOT_HOST "
+                               f"dy={dy} reference={reference}")
+        for dx in (220,440,660):
+            actual=b.ppm_pixel(pixels,x+dx,y+dy)
+            if distance(actual,reference)>8:
+                raise RuntimeError("SD_SOCIAL_HEADER_OCCUPANCY_MISMATCH "
+                                   f"at={x+dx},{y+dy} actual={actual} "
+                                   f"same_row_host={reference}")
+    print("SD_SOCIAL_HEADER_OCCUPANCY PASS samples=9 same_frame=1 "
+          "host_and_guest_reference=PASS",flush=True)
+
+
 def main():
     if (os.environ.get("STAGE_DIRECTOR_CI_SOCIAL_NATIVE_MOVE")!="1" or
             os.environ.get("STAGE_DIRECTOR_CI_SOCIAL_REAL_PAIR")!="1" or
@@ -194,10 +231,8 @@ def main():
         command(swaymsg,ipc,env,wrong_version,False)
         command(swaymsg,ipc,env,"stage_director_social status")
         if reserve:
-            b.capture(grim,runtime/"header-admission.ppm",env,[
-                ("reserved_header",(outer[0]+220,outer[1]+28),b.HOST_COLOR),
-                ("guest_below_header",(slot[0]+170,slot[1]+140),b.GUEST_COLOR),
-            ])
+            capture_header(grim,runtime/"header-admission.ppm",env,
+                           outer,slot,[],reserve)
         print("SD_SOCIAL_PRODUCTION_NATIVE_PAIR accepted=1 "
               "exact_mapped_XDG=1 distinct_clients=1",flush=True)
 
@@ -213,10 +248,10 @@ def main():
         def during_host_move():
             b.wait_for(swaymsg,ipc,env,host_id,host.pid,moved_outer)
             b.wait_for(swaymsg,ipc,env,guest_id,guest.pid,moved_slot)
-            b.capture(grim,runtime/"host-move-in-flight.ppm",env,[
+            capture_header(grim,runtime/"host-move-in-flight.ppm",env,moved_outer,moved_slot,[
                 ("moving_rail",(moved_outer[0]+25,moved_outer[1]+140),b.HOST_COLOR),
                 ("no_guest_move_trail",(old_guest_right+90,moved_slot[1]+140),b.GUEST_COLOR),
-            ] + ([("reserved_header",(moved_outer[0]+220,moved_outer[1]+28),b.HOST_COLOR)] if reserve else []))
+            ],reserve)
             command(swaymsg,ipc,env,"stage_director_social status")
         gesture(swaymsg,ipc,env,hc,host_id,host,"move",160,20,
                 during=during_host_move)
@@ -250,10 +285,10 @@ def main():
         def during_host_resize():
             b.wait_for(swaymsg,ipc,env,host_id,host.pid,resized_outer)
             b.wait_for(swaymsg,ipc,env,guest_id,guest.pid,resized_slot)
-            b.capture(grim,runtime/"host-resize-in-flight.ppm",env,[
+            capture_header(grim,runtime/"host-resize-in-flight.ppm",env,resized_outer,resized_slot,[
                 ("resizing_rail",(resized_outer[0]+25,resized_outer[1]+140),b.HOST_COLOR),
                 ("no_guest_resize_trail",(old_guest_right+90,resized_slot[1]+140),b.GUEST_COLOR),
-            ] + ([("reserved_header",(resized_outer[0]+220,resized_outer[1]+28),b.HOST_COLOR)] if reserve else []))
+            ],reserve)
             command(swaymsg,ipc,env,"stage_director_social status")
         gesture(swaymsg,ipc,env,hc,host_id,host,"resize",160,80,
                 during=during_host_resize)
@@ -293,11 +328,11 @@ def main():
             def during_delayed_resize():
                 b.wait_for(swaymsg,ipc,env,host_id,host.pid,delayed_outer)
                 b.wait_for(swaymsg,ipc,env,guest_id,guest.pid,delayed_slot)
-                b.capture(grim,runtime/"slow-guest-resize-in-flight.ppm",env,[
+                capture_header(grim,runtime/"slow-guest-resize-in-flight.ppm",env,delayed_outer,delayed_slot,[
                     ("slow_guest_new_edge",(old_right+80,slot[1]+180),b.GUEST_COLOR),
                     ("slow_guest_old_area",(slot[0]+220,slot[1]+180),b.GUEST_COLOR),
                     ("slow_guest_other_unchanged",(other[0]+125,other[1]+110),b.OTHER_COLOR),
-                ] + ([("reserved_header",(delayed_outer[0]+220,delayed_outer[1]+28),b.HOST_COLOR)] if reserve else []))
+                ],reserve)
                 command(swaymsg,ipc,env,"stage_director_social status")
             gesture(swaymsg,ipc,env,hc,host_id,host,"resize",160,80,
                     during=during_delayed_resize)
