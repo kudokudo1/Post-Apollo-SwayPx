@@ -108,17 +108,51 @@ def main():
         compositor=subprocess.Popen([str(sway),"-d","-c",str(config)],
             stdout=log,stderr=subprocess.STDOUT,env=env)
         ipc=display=None
-        for _ in range(160):
+        # A bound socket is not proof that the event loop is serving IPC:
+        # output creation and cursor theme loading can still be in progress.
+        # Keep the original startup budget (160 * 70ms); retry only this
+        # read-only readiness probe, before launching any test actors.
+        deadline=time.monotonic()+160*0.07
+        last_probe="private sockets not bound"
+        while time.monotonic()<deadline:
             if compositor.poll() is not None:
-                raise RuntimeError("SD_SOCIAL_PRODUCTION_SWAY_EXITED")
+                raise RuntimeError("SD_SOCIAL_PRODUCTION_SWAY_EXITED "
+                                   f"code={compositor.returncode}")
             sockets=[q for q in runtime.glob("wayland-*") if q.is_socket()]
             ipcs=[q for q in runtime.glob("sway-ipc.*.sock") if q.is_socket()]
             if len(sockets)==1 and len(ipcs)==1:
-                display,ipc=sockets[0],ipcs[0]
-                break
-            time.sleep(0.07)
+                remaining=deadline-time.monotonic()
+                if remaining<=0:
+                    break
+                try:
+                    probe=subprocess.run(
+                        [str(swaymsg),"-s",str(ipcs[0]),"-r","-t","get_tree"],
+                        env=env,capture_output=True,text=True,
+                        timeout=min(1.0,remaining),check=False)
+                except subprocess.TimeoutExpired:
+                    last_probe="startup get_tree timed out"
+                else:
+                    if probe.returncode==0:
+                        tree=json.loads(probe.stdout)
+                        if not isinstance(tree,dict) or tree.get("type")!="root":
+                            raise RuntimeError("SD_SOCIAL_PRODUCTION_INVALID_STARTUP_TREE")
+                        outputs=[n for n in b.walk(tree)
+                                 if n.get("type")=="output"
+                                 and n.get("name")=="HEADLESS-1"]
+                        if (len(outputs)==1
+                                and outputs[0].get("rect",{}).get("width")==1920
+                                and outputs[0].get("rect",{}).get("height")==1080
+                                and any(n.get("type")=="workspace" for n in b.walk(outputs[0]))):
+                            display,ipc=sockets[0],ipcs[0]
+                            break
+                        last_probe="headless output/workspace not ready"
+                    else:
+                        last_probe=probe.stderr[-600:]
+            time.sleep(min(0.07,max(0.0,deadline-time.monotonic())))
         if not display or not ipc:
-            raise RuntimeError("SD_SOCIAL_PRODUCTION_NO_PRIVATE_SOCKETS")
+            raise RuntimeError("SD_SOCIAL_PRODUCTION_IPC_NOT_READY "+last_probe)
+        print("SD_SOCIAL_PRODUCTION_READY mode="+mode+
+              " private_output=1920x1080 ipc_tree=PASS",flush=True)
         env["WAYLAND_DISPLAY"]=display.name
         host_id="sd-ci-social-host";guest_id="dev.vencord.Vesktop";other_id="sd-ci-social-unrelated"
         host=b.foot_process(foot,host_id,"QS_SOCIAL_MENU",

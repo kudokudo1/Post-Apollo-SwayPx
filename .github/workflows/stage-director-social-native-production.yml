@@ -71,7 +71,12 @@ jobs:
   production-native-headless:
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        protocol: [v1, v2]
     env:
+      SD_SOCIAL_HEADER_TEST_MODE: ${{ matrix.protocol }}
       STAGE_DIRECTOR_CI_SOCIAL_NATIVE_MOVE: "1"
       STAGE_DIRECTOR_CI_SOCIAL_REAL_PAIR: "1"
     steps:
@@ -109,6 +114,5 @@ jobs:
       - name: Verify production native pair, actual seatops and compositor pixels
         run: |
           set -euo pipefail
-          SD_SOCIAL_HEADER_TEST_MODE=v1 bash tests/stage_director/ci_social_production_udmabuf.sh
-          SD_SOCIAL_HEADER_TEST_MODE=v2 bash tests/stage_director/ci_social_production_udmabuf.sh
+          bash tests/stage_director/ci_social_production_udmabuf.sh
           test -z "$(git status --porcelain)"
