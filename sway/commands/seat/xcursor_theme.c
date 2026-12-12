@@ -4,7 +4,7 @@
 #include "sway/commands.h"
 #include "sway/config.h"
 
-struct cmd_results *seat_cmd_xcursor_theme(int argc, char **argv) {
+static struct cmd_results *set_cursor_theme(int argc, char **argv, bool reset_default) {
 	struct cmd_results *error = NULL;
 	if ((error = checkarg(argc, "xcursor_theme", EXPECTED_AT_LEAST, 1)) ||
 		(error = checkarg(argc, "xcursor_theme", EXPECTED_AT_MOST, 2))) {
@@ -15,7 +15,7 @@ struct cmd_results *seat_cmd_xcursor_theme(int argc, char **argv) {
 	}
 
 	const char *theme_name = argv[0];
-	bool reset_default = strcmp(theme_name, "--reset-default") == 0;
+	
 	unsigned size = 24;
 
 	if (argc == 2) {
@@ -39,4 +39,17 @@ struct cmd_results *seat_cmd_xcursor_theme(int argc, char **argv) {
 	config->handler_context.seat_config->xcursor_theme.size = size;
 
 	return cmd_results_new(CMD_SUCCESS, NULL);
+}
+
+struct cmd_results *seat_cmd_xcursor_theme(int argc, char **argv) {
+	return set_cursor_theme(argc, argv, false);
+}
+
+struct cmd_results *seat_cmd_xcursor_theme_reset(int argc, char **argv) {
+	struct cmd_results *error = checkarg(argc, "xcursor_theme_reset", EXPECTED_AT_MOST, 1);
+	if (error) {
+		return error;
+	}
+	char *args[] = { "default", argc == 1 ? argv[0] : "24" };
+	return set_cursor_theme(2, args, true);
 }
