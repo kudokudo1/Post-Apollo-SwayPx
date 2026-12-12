@@ -166,9 +166,11 @@ void merge_seat_config(struct seat_config *dest, struct seat_config *source) {
 		dest->keyboard_grouping = source->keyboard_grouping;
 	}
 
-	if (source->xcursor_theme.name != NULL) {
+	if (source->xcursor_theme.explicitly_set) {
 		free(dest->xcursor_theme.name);
-		dest->xcursor_theme.name = strdup(source->xcursor_theme.name);
+		dest->xcursor_theme.name = source->xcursor_theme.name ?
+			strdup(source->xcursor_theme.name) : NULL;
+		dest->xcursor_theme.explicitly_set = true;
 		dest->xcursor_theme.size = source->xcursor_theme.size;
 	}
 
