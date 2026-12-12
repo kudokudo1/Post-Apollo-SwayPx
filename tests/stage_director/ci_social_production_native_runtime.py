@@ -215,8 +215,12 @@ def main():
             b.wait_for(swaymsg,ipc,env,app,proc.pid,rect)
 
         if reserve:
-            # Independent unpaired baseline: establish fixture paint before
-            # exercising pairing. No compositor command is inferred from color.
+            # Independent unpaired baseline: explicitly focus the exact
+            # guest first, since unpaired stack order is not yet owned by
+            # native grouping. Do not focus/raise again after pair admission.
+            command(swaymsg,ipc,env,f'[con_id="{gc}"] focus')
+            b.wait_for(swaymsg,ipc,env,host_id,host.pid,outer)
+            b.wait_for(swaymsg,ipc,env,guest_id,guest.pid,slot)
             capture_header(grim,runtime/"header-unpaired-baseline.ppm",env,
                            outer,slot,[],reserve)
             print("SD_SOCIAL_HEADER_FLAT_ACTOR_BASELINE PASS",flush=True)

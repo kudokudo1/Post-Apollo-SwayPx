@@ -234,8 +234,10 @@ def chassis_from_guest(rect):
 def make_foot_config(path, color, flat_actor=False):
     path.write_text(
         "[main]\nfont=monospace:size=12\nresize-by-cells=no\nresize-delay-ms=0\n"
-        "[colors]\n"
-        f"background={color[0]:02x}{color[1]:02x}{color[2]:02x}\n"
+        # Foot 1.27 prints a deprecation warning INSIDE the terminal for
+        # [colors]. The v2 header witness needs unmarked flat paint.
+        + ("[colors-dark]\n" if flat_actor else "[colors]\n")
+        + f"background={color[0]:02x}{color[1]:02x}{color[2]:02x}\n"
         "foreground=ffffff\n"
         # Only v2's top-band fixture requires a flat color all the way to
         # the top edge. Sway border none does not govern client decorations.
