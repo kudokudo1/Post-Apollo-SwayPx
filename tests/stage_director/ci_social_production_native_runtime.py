@@ -401,6 +401,97 @@ def main():
                 time.sleep(0.07)
         print("SD_SOCIAL_PRODUCTION_NATIVE_REPLACEMENT "
               "old_id=DENIED new_exact_pair=PASS",flush=True)
+        if not reserve:
+            # An owned V1 receipt is the only safe legacy release authority.
+            command(swaymsg,ipc,env,"stage_director_social supports legacy-owner-v1")
+            ta,tb,tc="c"*32,"d"*32,"e"*32
+            def owned_legacy(op,token,version=1,top=None,g=new["id"],ok=True):
+                top=(0 if version==1 else 56) if top is None else top
+                command(swaymsg,ipc,env,
+                        f"stage_director_social {op}_owned_v{version} {hc} {g} 110 1 {top} {token}",ok)
+            # Unowned legacy cannot be claimed implicitly, even with same IDs.
+            owned_legacy("pair",ta,ok=False)
+            owned_legacy("clear",ta,ok=False)
+            command(swaymsg,ipc,env,"stage_director_social status")
+            # Fixture-only setup, not the future application's handoff.
+            command(swaymsg,ipc,env,"stage_director_social clear")
+            owned_legacy("pair",ta,top=56,ok=False)
+            owned_legacy("pair",ta)
+            owned_legacy("status",ta)
+            owned_legacy("pair",ta)
+            owned_legacy("status",ta,version=2,ok=False)
+            owned_legacy("clear",ta,version=2,ok=False)
+            owned_legacy("clear",ta,g=gc,ok=False)
+            owned_legacy("clear",tb,ok=False)
+            owned_legacy("pair",tb,ok=False)
+            owned_legacy("status",ta)
+            # Actual V1 -> V2 -> V1 geometry on the same native actors.
+            owned_legacy("clear",ta)
+            command(swaymsg,ipc,env,"stage_director_social status",False)
+            hx,hy,hw,hh=outer
+            v2slot=(hx+111,hy+57,hw-112,hh-58)
+            b.locate(swaymsg,ipc,env,new["id"],v2slot)
+            b.wait_for(swaymsg,ipc,env,replacement_id,replacement.pid,v2slot)
+            owned_legacy("pair",tb,version=2)
+            owned_legacy("status",tb,version=2)
+            owned_legacy("clear",ta,ok=False)
+            owned_legacy("status",tb,version=2)
+            owned_legacy("clear",tb,version=2)
+            command(swaymsg,ipc,env,"stage_director_social status",False)
+            legacy_slot=guest_from_chassis(outer)
+            b.locate(swaymsg,ipc,env,new["id"],legacy_slot)
+            b.wait_for(swaymsg,ipc,env,replacement_id,replacement.pid,legacy_slot)
+            owned_legacy("pair",tc)
+            owned_legacy("status",tc)
+            owned_legacy("clear",ta,ok=False)
+            owned_legacy("clear",tb,version=2,ok=False)
+            owned_legacy("status",tc)
+            owned_legacy("clear",tc)
+            command(swaymsg,ipc,env,"stage_director_social status",False)
+            print("SD_SOCIAL_OWNED_LEGACY_HANDOFF PASS v1_v2_v1=PASS "
+                  "wrong_token=DENIED wrong_protocol=DENIED unowned_claim=DENIED",flush=True)
+        if reserve:
+            # Verify exact owner correlation against the real compositor,
+            # after the existing v2 native lifecycle has already passed.
+            command(swaymsg,ipc,env,"stage_director_social supports header-owner-v2")
+            token_a="a"*32
+            token_b="b"*32
+            def owned(op,token,h=hc,g=new["id"],rail=110,inset=1,top=56,ok=True):
+                command(swaymsg,ipc,env,
+                        f"stage_director_social {op}_owned_v2 {h} {g} {rail} {inset} {top} {token}",ok)
+            owned("status",token_a,ok=False)
+            owned("clear",token_a,ok=False)
+            owned("pair",token_a,ok=False)  # Unowned current pair cannot be displaced.
+            command(swaymsg,ipc,env,"stage_director_social status")
+            command(swaymsg,ipc,env,"stage_director_social clear")
+            owned("pair","a"*31,ok=False)
+            owned("pair","A"*32,ok=False)
+            owned("pair",token_a)
+            owned("status",token_a)
+            owned("pair",token_a)  # exact idempotence
+            for mutation in (dict(g=gc),dict(h=uc),dict(rail=111),
+                             dict(inset=2),dict(top=55)):
+                owned("status",token_a,ok=False,**mutation)
+                owned("clear",token_a,ok=False,**mutation)
+            owned("status",token_b,ok=False)
+            owned("clear",token_b,ok=False)
+            owned("pair",token_b,ok=False)
+            owned("status",token_a)
+            owned("clear",token_a)
+            owned("status",token_a,ok=False)
+            owned("pair",token_b)
+            owned("status",token_a,ok=False)
+            owned("clear",token_a,ok=False)
+            owned("status",token_b)
+            # Legacy explicit clear remains a privileged override; the old
+            # receipt must fail, even after re-pairing the same window IDs.
+            command(swaymsg,ipc,env,"stage_director_social clear")
+            command(swaymsg,ipc,env,pair_command(hc,new["id"]))
+            owned("status",token_b,ok=False)
+            owned("clear",token_b,ok=False)
+            command(swaymsg,ipc,env,"stage_director_social status")
+            print("SD_SOCIAL_OWNER_CORRELATION PASS stale_token=DENIED "
+                  "wrong_key=DENIED conditional_clear=PASS legacy_override=PASS",flush=True)
         log.flush()
         output_log=(runtime/"sway.log").read_text(
             encoding="utf-8",errors="replace")

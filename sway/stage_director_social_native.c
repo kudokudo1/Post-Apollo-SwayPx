@@ -59,6 +59,8 @@ struct social_pair {
 	int rail;
 	int inset;
 	int header_reserve;
+	/* Correlation token, not a credential. Empty for legacy commands. */
+	char owner_token[33];
 	/* Gesture state is generation-scoped, not a permanent view property. */
 	struct sway_container *gesture_leader;
 	struct sway_container *gesture_follower;
@@ -365,6 +367,11 @@ static bool bounded_int(const char *source, int *out, int min, int max) {
 	return true;
 }
 
+static bool valid_owner_token(const char *token) {
+	return token && strlen(token) == 32 &&
+		strspn(token, "0123456789abcdef") == 32;
+}
+
 struct cmd_results *cmd_stage_director_social(int argc, char **argv) {
 	if (!config->active || config->reading)
 		return cmd_results_new(CMD_FAILURE,
@@ -381,15 +388,33 @@ struct cmd_results *cmd_stage_director_social(int argc, char **argv) {
 	}
 	/* Capability probe is read-only and independent of pair existence. */
 	if (argc == 2 && !strcmp(argv[0], "supports") &&
-			!strcmp(argv[1], "header-v2"))
+			(!strcmp(argv[1], "header-v2") ||
+			 !strcmp(argv[1], "header-owner-v2") ||
+			 !strcmp(argv[1], "legacy-owner-v1")))
 		return cmd_results_new(CMD_SUCCESS, NULL);
-	const bool v2 = argc == 6 && !strcmp(argv[0], "pair_v2");
-	const bool v1 = argc == 5 && !strcmp(argv[0], "pair");
+	const bool owned_v1 = argc == 7 &&
+		(!strcmp(argv[0], "pair_owned_v1") ||
+		 !strcmp(argv[0], "status_owned_v1") ||
+		 !strcmp(argv[0], "clear_owned_v1"));
+	const bool owned_v2 = argc == 7 &&
+		(!strcmp(argv[0], "pair_owned_v2") ||
+		 !strcmp(argv[0], "status_owned_v2") ||
+		 !strcmp(argv[0], "clear_owned_v2"));
+	const bool owned = owned_v1 || owned_v2;
+	const bool owned_admit = owned && !strncmp(argv[0], "pair_", 5);
+	const bool owned_status = owned && !strncmp(argv[0], "status_", 7);
+	const bool owned_clear = owned && !strncmp(argv[0], "clear_", 6);
+	const bool v2 = owned_v2 || (argc == 6 && !strcmp(argv[0], "pair_v2"));
+	const bool v1 = owned_v1 || (argc == 5 && !strcmp(argv[0], "pair"));
 	if (!v1 && !v2)
 		return cmd_results_new(CMD_INVALID,
 			"Expected: stage_director_social pair <host-id> <guest-id> "
 			"<rail-width> <inset> | pair_v2 <host-id> <guest-id> "
-			"<rail-width> <inset> 56 | supports header-v2 | status | clear");
+			"<rail-width> <inset> 56 | pair_owned_v2/status_owned_v2/"
+			"clear_owned_v2 <host-id> <guest-id> <rail-width> <inset> 56 <token>"
+			" | pair_owned_v1/status_owned_v1/clear_owned_v1 "
+			"<host-id> <guest-id> <rail-width> <inset> 0 <token>"
+			" | supports header-v2/header-owner-v2/legacy-owner-v1 | status | clear");
 
 	size_t host_id=0, guest_id=0;
 	int rail=0, inset=0, header_reserve=0;
@@ -398,8 +423,26 @@ struct cmd_results *cmd_stage_director_social(int argc, char **argv) {
 			host_id == guest_id ||
 			!bounded_int(argv[3], &rail, 40, 500) ||
 			!bounded_int(argv[4], &inset, 0, 20) ||
-			(v2 && !bounded_int(argv[5], &header_reserve, 56, 56)))
+			(v2 && !bounded_int(argv[5], &header_reserve, 56, 56)) ||
+			(owned_v1 && !bounded_int(argv[5], &header_reserve, 0, 0)) ||
+			(owned && !valid_owner_token(argv[6])))
 		return cmd_results_new(CMD_INVALID, "Invalid Social pair arguments");
+
+	const char *owner_token = owned ? argv[6] : "";
+	/* Status and conditional clear only compare the current native pair.
+	 * Never adopt a replacement or dereference unverified stale identities. */
+	if (owned_status || owned_clear) {
+		if (!pair.generation || !identity_current() ||
+				pair.host->node.id != host_id || pair.guest->node.id != guest_id ||
+				pair.rail != rail || pair.inset != inset ||
+				pair.header_reserve != header_reserve ||
+				strcmp(pair.owner_token, owner_token))
+			return cmd_results_new(CMD_FAILURE,
+				"Stage Director Social owner pair mismatch");
+		if (owned_clear)
+			revoke("explicit-owner-clear");
+		return cmd_results_new(CMD_SUCCESS, NULL);
+	}
 
 	struct sway_container *host = exact_container(host_id);
 	struct sway_container *guest = exact_container(guest_id);
@@ -418,9 +461,15 @@ struct cmd_results *cmd_stage_director_social(int argc, char **argv) {
 
 	if (pair.generation && pair.host == host && pair.guest == guest &&
 			pair.rail == rail && pair.inset == inset &&
-			pair.header_reserve == header_reserve && identity_current())
+			pair.header_reserve == header_reserve &&
+			!strcmp(pair.owner_token, owner_token) && identity_current())
 		return cmd_results_new(CMD_SUCCESS, NULL);
 
+	/* An owner admission must not displace a different live pair. Legacy
+	 * callers retain existing explicit replacement/clear behavior. */
+	if (owned_admit && pair.generation && identity_current())
+		return cmd_results_new(CMD_FAILURE,
+			"Stage Director Social already has a different current pair");
 	revoke("replace-current");
 	pair = (struct social_pair) {
 		.host = host, .guest = guest,
@@ -432,6 +481,8 @@ struct cmd_results *cmd_stage_director_social(int argc, char **argv) {
 		.generation = ++last_generation,
 		.rail = rail, .inset = inset, .header_reserve = header_reserve,
 	};
+	if (owned_admit)
+		memcpy(pair.owner_token, owner_token, sizeof(pair.owner_token));
 	/* The guest must paint above an opaque Quickshell chassis. */
 	container_raise_floating(guest);
 	sway_log(SWAY_INFO, "[stage-director][social-native] paired "
