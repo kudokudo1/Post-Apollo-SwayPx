@@ -1311,6 +1311,9 @@ json_object *ipc_json_describe_seat(struct sway_seat *seat) {
 	json_object_object_add(object, "focus",
 		json_object_new_int(focus ? focus->id : 0));
 
+	json_object_object_add(object, "cursor_default_reset_supported",
+		json_object_new_boolean(true));
+
 	// Observe the manager actually mounted on this seat, not the shell
 	// environment or a guessed configuration value. This does not certify
 	// every client-provided cursor image or successful per-output decoding.

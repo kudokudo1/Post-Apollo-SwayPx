@@ -1019,8 +1019,22 @@ void seat_configure_xcursor(struct sway_seat *seat) {
 		char cursor_size_fmt[16];
 		snprintf(cursor_size_fmt, sizeof(cursor_size_fmt), "%u", cursor_size);
 		setenv("XCURSOR_SIZE", cursor_size_fmt, 1);
+		// Preserve the inherited environment before the first override.
+		static bool initial_theme_captured = false;
+		static char *initial_theme = NULL;
+		if (!initial_theme_captured) {
+			const char *inherited = getenv("XCURSOR_THEME");
+			initial_theme = inherited ? strdup(inherited) : NULL;
+			initial_theme_captured = true;
+		}
 		if (cursor_theme != NULL) {
 			setenv("XCURSOR_THEME", cursor_theme, 1);
+		} else if (seat_config && seat_config->xcursor_theme.explicitly_set) {
+			if (initial_theme) {
+				setenv("XCURSOR_THEME", initial_theme, 1);
+			} else {
+				unsetenv("XCURSOR_THEME");
+			}
 		}
 
 #if WLR_HAS_XWAYLAND

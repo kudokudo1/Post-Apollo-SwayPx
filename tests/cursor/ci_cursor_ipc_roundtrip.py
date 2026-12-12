@@ -185,6 +185,20 @@ def run():
                     require(actual == {"name": theme, "size": size}, f"READBACK_MISMATCH {actual}")
                     print(f"CURSOR_CI_READBACK {theme} {size}", flush=True)
 
+                # Default manager must be distinguishable from a named theme.
+                require(seats[0].get("cursor_default_reset_supported") is True,
+                        "DEFAULT_RESET_CAPABILITY_MISSING")
+                require(observe() == {"name": None, "size": 24}, "UNEXPECTED_INITIAL_DEFAULT")
+                change("Adwaita", 48)
+                for size in (32, 24):
+                    reply = ipc("seat", "seat0", "xcursor_theme_reset", str(size))
+                    require(reply == [{"success": True}], f"RESET_REJECTED {reply}")
+                    require(observe() == {"name": None, "size": size}, "DEFAULT_RESET_READBACK_MISMATCH")
+                # Unrelated seat settings must not overwrite the explicit default.
+                reply = ipc("seat", "seat0", "hide_cursor", "0")
+                require(reply == [{"success": True}], f"UNRELATED_SEAT_COMMAND_REJECTED {reply}")
+                require(observe() == {"name": None, "size": 24}, "UNRELATED_SEAT_CHANGED_CURSOR")
+                print("CURSOR_DEFAULT_RESET_PASS", flush=True)
                 # Named baseline established via actual IPC, then change and restore.
                 change("Adwaita", 24)
                 original = observe()

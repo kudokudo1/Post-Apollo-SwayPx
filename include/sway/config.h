@@ -251,6 +251,7 @@ struct seat_config {
 	struct {
 		char *name;
 		int size;
+		bool explicitly_set;
 	} xcursor_theme;
 };
 
