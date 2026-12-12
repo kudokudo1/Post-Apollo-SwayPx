@@ -342,6 +342,7 @@ sway_cmd seat_cmd_keyboard_grouping;
 sway_cmd seat_cmd_pointer_constraint;
 sway_cmd seat_cmd_shortcuts_inhibitor;
 sway_cmd seat_cmd_xcursor_theme;
+sway_cmd seat_cmd_xcursor_theme_reset;
 
 sway_cmd cmd_ipc_cmd;
 sway_cmd cmd_ipc_events;
