@@ -11,6 +11,9 @@
 #include <unistd.h>
 #include <wayland-server-protocol.h>
 #include "sway/stage_director_company_pre_admission.h"
+#ifdef SD_COMPANY_STOCK_SCENE_WITNESS
+#include "test_company_pre_admission_stock_scene.h"
+#endif
 
 /* Real private Unix peers, libwayland resources and Linux pidfd; synthetic
  * compositor seat/renderer observations. No XDG map, SceneFX or hardware. */
@@ -102,6 +105,9 @@ int main(void) {
     };
     assert(!stage_director_company_pre_admission_begin(&s,loop,own_role,host,actor,&seat,&e,&birth,100));
     s.mode = SD_COMPANY_PRE_ADMISSION_PRIVATE_REHEARSAL;
+#ifdef SD_COMPANY_STOCK_SCENE_WITNESS
+    witness_stock_scene(&s,loop,own_role,host,actor,neighbor,&seat,&e,&birth);
+#endif
     assert(!stage_director_company_pre_admission_begin(&s,loop,own_role,host,neighbor,&seat,&e,&birth,100));
     assert(!stage_director_company_pre_admission_begin(&s,loop,own_role,host,replacement,&seat,&e,&birth,100));
     struct stage_director_company_actor_pair_evidence unpinned = e;
