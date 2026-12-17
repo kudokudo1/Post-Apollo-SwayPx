@@ -1,0 +1,30 @@
+name: Native display mode preview guard
+on:
+  pull_request:
+    paths:
+      - 'include/sway/output_mode_preview.h'
+      - 'sway/desktop/output_mode_preview.c'
+      - 'tests/display/native_mode_preview_guard.c'
+      - '.github/workflows/display-mode-preview-guard.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  wayland-event-loop-fixture:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libwayland-dev
+      - name: Build and run compositor-side timer with synthetic outputs
+        run: |
+          cc -std=c11 -Wall -Wextra -Werror -DSWAY_MODE_PREVIEW_TIMEOUT_MS=100 \
+            -Iinclude sway/desktop/output_mode_preview.c tests/display/native_mode_preview_guard.c \
+            -o "$RUNNER_TEMP/display-mode-guard" $(pkg-config --cflags --libs wayland-server)
+          "$RUNNER_TEMP/display-mode-guard"
