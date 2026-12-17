@@ -14,6 +14,14 @@ struct pa_os_layout_owner {
 };
 bool pa_os_layout_attach(struct pa_os_layout_owner *,struct wlr_output_layout *);
 uint64_t pa_os_layout_revision(const struct pa_os_layout_owner *);
+#ifdef SD_AUTOSCROLL_OS_LIFECYCLE
+struct sway_seat;
+struct wlr_input_device;
+/* A read-only synchronous veto, not sufficient authority or source proof. */
+bool pa_os_native_scene_idle(const struct sway_seat *);
+bool pa_os_native_scene_matches(struct sway_seat *, struct wlr_input_device *,
+    const struct pa_os_scroll_scene *);
+#endif
 struct pa_os_scene_read {
     struct pa_os_scroll_scene scene;
     bool source_candidate;

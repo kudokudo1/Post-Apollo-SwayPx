@@ -76,6 +76,10 @@ static bool scene_clear(struct pa_os_runtime *r,const struct pa_os_scroll_scene 
     uint64_t revision=pa_os_layout_revision(r->layout);
     if (!s || !revision) return false;
 #ifdef SD_AUTOSCROLL_OS_LIFECYCLE
+    struct sway_input_device *live=live_device(v->device_epoch);
+    if (!live || !pa_os_native_scene_matches(s,live->wlr_device,v)) return false;
+#endif
+#ifdef SD_AUTOSCROLL_OS_LIFECYCLE
     uint32_t now=(uint32_t)v->read_ms;
     struct sway_input_device *d=live_device(v->device_epoch);
     if (!d) return false;
@@ -241,6 +245,21 @@ bool pa_os_runtime_motion(struct pa_os_runtime *r,struct sway_cursor *c,struct w
 }
 
 #ifdef SD_AUTOSCROLL_OS_LIFECYCLE
+/* Owner signals invalidate the active engine synchronously, including
+ * a focus/grab ABA before the next timer read. The paired release debt
+ * belongs to the original click and survives this cancellation. */
+#define PA_CANCEL_ON(member) \
+static void cancel_on_##member(struct wl_listener *listener,void *data) { \
+    (void)data; \
+    struct pa_os_runtime *r=wl_container_of(listener,r,member); \
+    pa_os_runtime_cancel(r); \
+}
+PA_CANCEL_ON(pointer_focus)
+PA_CANCEL_ON(keyboard_focus)
+PA_CANCEL_ON(pointer_grab)
+PA_CANCEL_ON(keyboard_grab)
+#undef PA_CANCEL_ON
+
 /* The optional lifecycle observes real events without enabling managed
  * mode. No reviewed scene authorizer exists; NULL always fails closed. */
 void pa_os_runtime_observe_middle(struct sway_cursor *c,
@@ -257,6 +276,15 @@ void pa_os_runtime_observe_middle(struct sway_cursor *c,
             free(r);
             return;
         }
+        struct wlr_seat *seat=c->seat->wlr_seat;
+        r->pointer_focus.notify=cancel_on_pointer_focus;
+        r->keyboard_focus.notify=cancel_on_keyboard_focus;
+        r->pointer_grab.notify=cancel_on_pointer_grab;
+        r->keyboard_grab.notify=cancel_on_keyboard_grab;
+        wl_signal_add(&seat->pointer_state.events.focus_change,&r->pointer_focus);
+        wl_signal_add(&seat->keyboard_state.events.focus_change,&r->keyboard_focus);
+        wl_signal_add(&seat->events.pointer_grab_begin,&r->pointer_grab);
+        wl_signal_add(&seat->events.keyboard_grab_begin,&r->keyboard_grab);
         c->os_autoscroll=r;
     }
     /* Until reviewed policy exists, this must always pass through. */
@@ -266,6 +294,10 @@ void pa_os_runtime_destroy_cursor(struct sway_cursor *c) {
     struct pa_os_runtime *r=c->os_autoscroll;
     if (!r) return;
     pa_os_runtime_finish(r);
+    wl_list_remove(&r->pointer_focus.link);
+    wl_list_remove(&r->keyboard_focus.link);
+    wl_list_remove(&r->pointer_grab.link);
+    wl_list_remove(&r->keyboard_grab.link);
     if (r->owned_layout.layout) {
         wl_list_remove(&r->owned_layout.change.link);
         wl_list_remove(&r->owned_layout.destroy.link);

@@ -23,6 +23,9 @@ struct pa_os_runtime {
     struct wl_event_source *timer;
     uint64_t weather_revision, company_revision;
     struct pa_os_layout_owner owned_layout;
+#ifdef SD_AUTOSCROLL_OS_LIFECYCLE
+    struct wl_listener pointer_focus,keyboard_focus,pointer_grab,keyboard_grab;
+#endif
     bool retired;
 };
 bool pa_os_runtime_init(struct pa_os_runtime *,struct sway_seat *,
