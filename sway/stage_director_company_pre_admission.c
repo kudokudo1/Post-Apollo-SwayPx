@@ -43,10 +43,25 @@ static bool same_actor_scope(const struct stage_director_company_actor_pair_evid
         same_rect(a->actor.root_global, b->actor.root_global);
 }
 
+bool stage_director_company_pre_admission_watch_private_scene(
+        struct stage_director_company_pre_admission *s,
+        void (*retire)(void *context), void *context) {
+    if (!s || !s->active || s->mode != SD_COMPANY_PRE_ADMISSION_PRIVATE_REHEARSAL ||
+            !retire || !context || s->retire_private_scene) return false;
+    s->retire_private_scene = retire;
+    s->retire_context = context;
+    return true;
+}
+
 void stage_director_company_pre_admission_close(
         struct stage_director_company_pre_admission *s) {
     if (!s) return;
     s->active = false;
+    void (*retire)(void *) = s->retire_private_scene;
+    void *context = s->retire_context;
+    s->retire_private_scene = NULL;
+    s->retire_context = NULL;
+    if (retire) retire(context);
     if (s->timeout) wl_event_source_remove(s->timeout);
     if (s->pid_exit) wl_event_source_remove(s->pid_exit);
     s->timeout = s->pid_exit = NULL;
