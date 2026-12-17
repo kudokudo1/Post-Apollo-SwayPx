@@ -34,4 +34,10 @@ bool stage_director_news_pairing_pointer_button(struct sway_seat *seat,
 	bool session_locked, uint32_t button, enum wl_pointer_button_state state,
 	double lx, double ly);
 
+#ifdef SD_AUTOSCROLL_PAIRING_READ
+#include "sway/stage_director_pairing_snapshot.h"
+struct sd_pairing_snapshot stage_director_news_pairing_snapshot(
+    struct sway_seat *, struct wlr_input_device *, uint32_t button, uint32_t now);
+#endif
+
 #endif

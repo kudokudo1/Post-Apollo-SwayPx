@@ -15,3 +15,5 @@ option('sd-ci-real-weather-watch-layer', type: 'boolean', value: false, descript
 option('sd-ci-company-scene-actuation', type: 'boolean', value: false, description: 'PRIVATE CI ONLY: compile Company MapLibre wlroots scene setter; no production caller or authorization')
 
 option('sd-ci-projector-grouped-arrange', type: 'boolean', value: false, description: 'PRIVATE CI ONLY: group one qualified fixture layer and its native popups')
+
+option('sd-autoscroll-pairing-read', type: 'boolean', value: false, description: 'Build read-only native pairing snapshots; no caller or input activation')
