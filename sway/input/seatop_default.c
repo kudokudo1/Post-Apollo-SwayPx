@@ -1162,3 +1162,98 @@ void seatop_begin_default(struct sway_seat *seat) {
 	uint32_t time_msec = get_current_time_in_msec();
 	seatop_rebase(seat, time_msec);
 }
+
+#ifdef SD_CI_PROJECTOR_GROUPED_ARRANGE
+#include "sway/input/input-manager.h"
+
+extern bool sway_ci_projector_snapshot(struct wl_client *, struct wl_resource *,
+	struct wl_resource *, uint64_t, struct sway_output **, int *, int *, int *, int *);
+extern bool sway_ci_projector_move(struct wl_client *, struct wl_resource *,
+	struct wl_resource *, uint64_t, int, int, int *, int *);
+
+struct ci_projector_seatop {
+	struct wl_client *owner;
+	struct wl_resource *surface, *role;
+	struct sway_output *output;
+	uint64_t connection, grab, seat_epoch, output_epoch;
+	int px, py, x0, y0, base_x, base_y;
+	struct wlr_box bounds;
+};
+/* No pointer callback or general begin path in this build-only witness. */
+static const struct sway_seatop_impl ci_projector_seatop_impl = {0};
+static uint64_t ci_projector_last_grab;
+
+__attribute__((visibility("default"))) int sway_ci_projector_seat_begin(
+	struct wl_client *owner, struct wl_resource *surface, struct wl_resource *role,
+	uint64_t connection, uint64_t grab, int x, int y) {
+	struct sway_seat *seat = input_manager_get_default_seat();
+	struct sway_output *output = NULL;
+	int ox, oy, bx, by;
+	if (!seat || seat->seatop_impl != &seatop_impl || !grab || grab <= ci_projector_last_grab ||
+			!sway_ci_projector_snapshot(owner, surface, role, connection, &output, &ox, &oy, &bx, &by)) {
+		return 0;
+	}
+	struct wlr_surface *hit = NULL;
+	double sx = 0, sy = 0;
+	node_at_coords(seat, x, y, &hit, &sx, &sy);
+	/* Require the exact mapped root, not same-client sibling/popups. */
+	if (!hit || hit->resource != surface || !seat_is_input_allowed(seat, hit)) {
+		return 0;
+	}
+	uint64_t se = pa_autoscroll_lifetime_epoch(&seat->autoscroll_lifetime, PA_LIFETIME_SEAT);
+	uint64_t oe = pa_autoscroll_lifetime_epoch(&output->autoscroll_output_lifetime, PA_LIFETIME_OUTPUT);
+	if (!se || !oe) {
+		return 0;
+	}
+	struct ci_projector_seatop *g = calloc(1, sizeof(*g));
+	if (!g) {
+		return 0;
+	}
+	*g = (struct ci_projector_seatop){owner,surface,role,output,connection,grab,se,oe,
+		x,y,ox,oy,bx,by,output->usable_area};
+	ci_projector_last_grab = grab;
+	seatop_end(seat);
+	seat->seatop_data = g;
+	seat->seatop_impl = &ci_projector_seatop_impl;
+	return 1;
+}
+
+/* Synthetic fixture dispatch only. The default seat/cursor event path does
+ * not call these functions, even with the test build option enabled. */
+__attribute__((visibility("default"))) int sway_ci_projector_seat_step(
+	struct wl_client *owner, struct wl_resource *surface, struct wl_resource *role,
+	uint64_t connection, uint64_t grab, bool end, int x, int y, int *ack_x, int *ack_y) {
+	struct sway_seat *seat = input_manager_get_default_seat();
+	if (!seat || seat->seatop_impl != &ci_projector_seatop_impl ||
+			!ack_x || !ack_y) {
+		return 0;
+	}
+	struct ci_projector_seatop *g = seat->seatop_data;
+	if (owner != g->owner || surface != g->surface || role != g->role ||
+			connection != g->connection || grab != g->grab) {
+		return 0;
+	}
+	struct sway_output *output = NULL;
+	int ox, oy, bx, by;
+	if (!sway_ci_projector_snapshot(owner, surface, role, connection, &output, &ox, &oy, &bx, &by) ||
+			output != g->output || bx != g->base_x || by != g->base_y ||
+			!wlr_box_equal(&output->usable_area, &g->bounds) ||
+			pa_autoscroll_lifetime_epoch(&seat->autoscroll_lifetime, PA_LIFETIME_SEAT) != g->seat_epoch ||
+			pa_autoscroll_lifetime_epoch(&output->autoscroll_output_lifetime, PA_LIFETIME_OUTPUT) != g->output_epoch) {
+		seatop_begin_default(seat);
+		return -1;
+	}
+	if (end) {
+		*ack_x = ox;
+		*ack_y = oy;
+		seatop_begin_default(seat);
+		return 1;
+	}
+	int64_t nx = (int64_t)g->x0 - bx + (int64_t)x - g->px;
+	int64_t ny = (int64_t)g->y0 - by + (int64_t)y - g->py;
+	if (nx < -10000 || nx > 10000 || ny < -10000 || ny > 10000) {
+		return 0;
+	}
+	return sway_ci_projector_move(owner, surface, role, connection, nx, ny, ack_x, ack_y);
+}
+#endif
