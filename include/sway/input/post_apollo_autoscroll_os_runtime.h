@@ -40,6 +40,10 @@ bool pa_os_runtime_motion(struct pa_os_runtime *,struct sway_cursor *,struct wlr
 /* Observation-only integration. No physical verification or managed-mode selection. */
 void pa_os_runtime_observe_middle(struct sway_cursor *, struct wlr_pointer_button_event *, bool owner_consumed);
 void pa_os_runtime_destroy_cursor(struct sway_cursor *);
+#ifdef SD_AUTOSCROLL_OS_LIFECYCLE
+void pa_os_native_transition_seat(struct sway_seat *);
+void pa_os_native_transition_scene(void);
+#endif
 void pa_os_runtime_cancel(struct pa_os_runtime *);
 void pa_os_runtime_invalidate(struct pa_os_runtime *);
 void pa_os_runtime_retire_device(struct pa_os_runtime *,uint64_t);

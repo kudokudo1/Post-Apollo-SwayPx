@@ -34,10 +34,12 @@ workspace must be the active committed workspace of the same output.
 
 Pointer and keyboard focus-change signals and both grab-begin signals cancel
 the engine synchronously, including a leave-and-return between timer reads.
-They do not destroy an outstanding release debt. This does not authorize
-managed mode or mint an all-scene generation: workspace, internal seat
-operation and transaction transitions not reflected in those signals still
-need a complete owner-driven invalidation contract.
+They do not destroy an outstanding release debt. The native workspace owner
+and every Sway seatop replacement also disarm and advance the affected seat's
+existing policy generation. Dirty transaction enqueue, promotion and apply
+advance all participating seat generations conservatively; no transition
+creates a new source or authorizer. This holds even if the original workspace
+or seatop returns before the next read.
 Positive physical source evidence, user control and actual client delivery
 also remain unqualified. The cursor-owned lifecycle still installs a null
 authorizer, does not select managed mode or consume or emit input, and does

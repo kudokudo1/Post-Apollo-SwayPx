@@ -260,6 +260,19 @@ PA_CANCEL_ON(pointer_grab)
 PA_CANCEL_ON(keyboard_grab)
 #undef PA_CANCEL_ON
 
+/* Use the established policy generation rather than a separate clock.
+ * Invalidation keeps the exact outstanding middle-release slot. Native
+ * workspace and seatop transitions are seat-local; scene transactions
+ * can move an output/target for any seat and conservatively revoke all. */
+void pa_os_native_transition_seat(struct sway_seat *seat) {
+    if (seat && seat->cursor) pa_os_runtime_invalidate(seat->cursor->os_autoscroll);
+}
+void pa_os_native_transition_scene(void) {
+    if (!server.input) return;
+    struct sway_seat *seat=NULL;
+    wl_list_for_each(seat,&server.input->seats,link) pa_os_native_transition_seat(seat);
+}
+
 /* The optional lifecycle observes real events without enabling managed
  * mode. No reviewed scene authorizer exists; NULL always fails closed. */
 void pa_os_runtime_observe_middle(struct sway_cursor *c,
