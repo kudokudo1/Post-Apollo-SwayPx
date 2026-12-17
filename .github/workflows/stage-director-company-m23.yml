@@ -33,7 +33,7 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq libwayland-dev libwayland-bin pkg-config
-      - name: Compile generated private protocol and test native server selection
+      - name: Compile generated private protocol and test native server selection and real wire receipts
         shell: bash
         run: |
           set -euo pipefail
@@ -41,12 +41,15 @@ jobs:
           wayland-scanner server-header \
             protocols/post-apollo-company-vector-v1.xml \
             "$RUNNER_TEMP/company-wire/post-apollo-company-vector-v1-protocol.h"
+          wayland-scanner client-header \
+            protocols/post-apollo-company-vector-v1.xml \
+            "$RUNNER_TEMP/company-wire/post-apollo-company-vector-v1-client-protocol.h"
           wayland-scanner private-code \
             protocols/post-apollo-company-vector-v1.xml \
             "$RUNNER_TEMP/company-wire/post-apollo-company-vector-v1-protocol.c"
           cc -std=c11 -O2 -Wall -Wextra -Werror -pedantic \
             -Iinclude -I"$RUNNER_TEMP/company-wire" \
-            $(pkg-config --cflags wayland-server) \
+            $(pkg-config --cflags wayland-server wayland-client) \
             sway/stage_director_viewport.c \
             sway/stage_director_company_wire_policy.c \
             sway/stage_director_company_viewport_state.c \
@@ -58,7 +61,7 @@ jobs:
             "$RUNNER_TEMP/company-wire/post-apollo-company-vector-v1-protocol.c" \
             tests/stage_director/test_company_private_wire.c \
             -o "$RUNNER_TEMP/company-wire/m23" \
-            $(pkg-config --libs wayland-server)
+            $(pkg-config --libs wayland-server wayland-client)
           "$RUNNER_TEMP/company-wire/m23"
       - name: Assert no automatic publication or scene and input authority
         run: |
