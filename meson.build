@@ -39,7 +39,9 @@ endif
 if get_option('sd-ci-projector-grouped-arrange')
 	add_project_arguments('-DSD_CI_PROJECTOR_GROUPED_ARRANGE=1', language: 'c')
 	add_project_link_arguments('-Wl,--export-dynamic-symbol=sway_ci_projector_bind',
-		'-Wl,--export-dynamic-symbol=sway_ci_projector_move', language: 'c')
+		'-Wl,--export-dynamic-symbol=sway_ci_projector_move',
+		'-Wl,--export-dynamic-symbol=sway_ci_projector_seat_begin',
+		'-Wl,--export-dynamic-symbol=sway_ci_projector_seat_step', language: 'c')
 endif
 
 cc = meson.get_compiler('c')

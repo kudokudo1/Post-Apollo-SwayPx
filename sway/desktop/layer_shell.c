@@ -120,6 +120,21 @@ __attribute__((visibility("default"))) bool sway_ci_projector_move(
 	return ci_projector.active &&
 		wlr_scene_node_coords(&layer->tree->node, out_x, out_y);
 }
+__attribute__((visibility("default"))) bool sway_ci_projector_snapshot(
+		struct wl_client *client, struct wl_resource *root_resource,
+		struct wl_resource *role_resource, uint64_t epoch,
+		struct sway_output **output, int *x, int *y, int *lx, int *ly) {
+	struct sway_layer_surface *layer = ci_projector.layer;
+	if (!layer || client != ci_projector.client || root_resource != ci_projector.root ||
+			role_resource != ci_projector.role || epoch != ci_projector.epoch ||
+			!ci_projector_eligible(layer) || layer->output != ci_projector.output) {
+		return false;
+	}
+	*output = layer->output;
+	return wlr_scene_node_coords(&layer->tree->node, x, y) &&
+		wlr_scene_node_coords(&layer->tree->node.parent->node, lx, ly);
+}
+
 #endif
 
 struct wlr_layer_surface_v1 *toplevel_layer_surface_from_surface(

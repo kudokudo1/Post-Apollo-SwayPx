@@ -4,6 +4,8 @@ on:
     paths:
       - '.github/workflows/projector-grouped-arrange-model.yml'
       - 'sway/desktop/layer_shell.c'
+      - 'sway/input/seatop_default.c'
+      - 'tests/stage_director/test_ci_projector_seatop_source.py'
       - 'meson.build'
       - 'meson_options.txt'
       - 'tests/stage_director/ci_projector_gesture_model.h'
@@ -21,3 +23,4 @@ jobs:
           grep -Fq "option('sd-ci-projector-grouped-arrange', type: 'boolean', value: false," meson_options.txt
           cc -std=c11 -Wall -Wextra -Werror -pedantic tests/stage_director/test_ci_projector_gesture_model.c -o "$RUNNER_TEMP/projector-gesture-model"
           "$RUNNER_TEMP/projector-gesture-model"
+          python3 tests/stage_director/test_ci_projector_seatop_source.py
