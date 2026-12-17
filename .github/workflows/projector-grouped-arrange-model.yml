@@ -1,0 +1,23 @@
+name: Projector grouped arrange model
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/projector-grouped-arrange-model.yml'
+      - 'sway/desktop/layer_shell.c'
+      - 'meson.build'
+      - 'meson_options.txt'
+      - 'tests/stage_director/ci_projector_gesture_model.h'
+      - 'tests/stage_director/test_ci_projector_gesture_model.c'
+permissions:
+  contents: read
+jobs:
+  synthetic-typed-model:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile and run isolated policy model
+        run: |
+          grep -Fq "option('sd-ci-projector-grouped-arrange', type: 'boolean', value: false," meson_options.txt
+          cc -std=c11 -Wall -Wextra -Werror -pedantic tests/stage_director/test_ci_projector_gesture_model.c -o "$RUNNER_TEMP/projector-gesture-model"
+          "$RUNNER_TEMP/projector-gesture-model"

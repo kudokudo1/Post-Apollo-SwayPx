@@ -21,6 +21,107 @@
 #include "sway/tree/arrange.h"
 #include "sway/tree/workspace.h"
 
+#ifdef SD_CI_PROJECTOR_GROUPED_ARRANGE
+/* Private test seam only. No Wayland global, IPC command, keybind, launch
+ * contract or end-user setting. One prequalified fixture owner at a time. */
+static struct {
+	struct wl_client *client;
+	struct wl_resource *role, *root;
+	struct sway_layer_surface *layer;
+	struct sway_output *output;
+	uint64_t epoch;
+	int requested_x, requested_y;
+	bool active;
+} ci_projector;
+
+static bool ci_projector_eligible(struct sway_layer_surface *layer) {
+	if (!layer || server.session_lock.lock || !layer->output ||
+			!layer->output->wlr_output || !layer->output->wlr_output->enabled) {
+		return false;
+	}
+	const struct wlr_layer_surface_v1 *role = layer->layer_surface;
+	return role->surface->mapped && role->current.exclusive_zone == 0 &&
+		role->current.layer == ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY &&
+		role->current.keyboard_interactive == ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_NONE;
+}
+
+static void ci_projector_forget(struct sway_layer_surface *layer) {
+	if (ci_projector.layer == layer) {
+		memset(&ci_projector, 0, sizeof(ci_projector));
+	}
+}
+
+static void ci_projector_arrange(struct sway_layer_surface *layer,
+		const struct wlr_box *usable) {
+	if (ci_projector.layer != layer) {
+		return;
+	}
+	if (!ci_projector_eligible(layer) || layer->output != ci_projector.output) {
+		ci_projector_forget(layer);
+		return;
+	}
+	if (!ci_projector.active) {
+		return;
+	}
+	int width = layer->layer_surface->surface->current.width;
+	int height = layer->layer_surface->surface->current.height;
+	if (width <= 0 || height <= 0 || width > usable->width || height > usable->height) {
+		ci_projector_forget(layer);
+		return;
+	}
+	int x = ci_projector.requested_x, y = ci_projector.requested_y;
+	const int max_x = usable->x + usable->width - width;
+	const int max_y = usable->y + usable->height - height;
+	x = x < usable->x ? usable->x : x > max_x ? max_x : x;
+	y = y < usable->y ? usable->y : y > max_y ? max_y : y;
+	wlr_scene_node_set_position(&layer->tree->node, x, y);
+}
+
+__attribute__((visibility("default"))) bool sway_ci_projector_bind(
+		struct wl_client *trusted, struct wl_resource *root_resource,
+		struct wl_resource *role_resource, uint64_t epoch) {
+	if (!trusted || !root_resource || !role_resource || !epoch || ci_projector.layer ||
+			wl_resource_get_client(root_resource) != trusted ||
+			wl_resource_get_client(role_resource) != trusted) {
+		return false;
+	}
+	struct wlr_surface *root_surface = wlr_surface_from_resource(root_resource);
+	struct wlr_layer_surface_v1 *role = wlr_layer_surface_v1_try_from_wlr_surface(root_surface);
+	struct sway_layer_surface *layer = role ? role->data : NULL;
+	if (!ci_projector_eligible(layer) || role->resource != role_resource ||
+			role->surface != root_surface || layer->desc.relative != &layer->tree->node) {
+		return false;
+	}
+	ci_projector.client = trusted;
+	ci_projector.root = root_resource;
+	ci_projector.role = role_resource;
+	ci_projector.layer = layer;
+	ci_projector.output = layer->output;
+	ci_projector.epoch = epoch;
+	return true;
+}
+
+__attribute__((visibility("default"))) bool sway_ci_projector_move(
+		struct wl_client *client, struct wl_resource *root_resource,
+		struct wl_resource *role_resource, uint64_t epoch,
+		int x, int y, int *out_x, int *out_y) {
+	struct sway_layer_surface *layer = ci_projector.layer;
+	if (!layer || client != ci_projector.client || root_resource != ci_projector.root ||
+			role_resource != ci_projector.role || epoch != ci_projector.epoch ||
+			!ci_projector_eligible(layer) || layer->output != ci_projector.output ||
+			!out_x || !out_y || x < -10000 || x > 10000 || y < -10000 || y > 10000) {
+		return false;
+	}
+	ci_projector.requested_x = x;
+	ci_projector.requested_y = y;
+	ci_projector.active = true;
+	/* The normal arrange owns both scene planes. No seat/cursor operations. */
+	arrange_layers(layer->output);
+	return ci_projector.active &&
+		wlr_scene_node_coords(&layer->tree->node, out_x, out_y);
+}
+#endif
+
 struct wlr_layer_surface_v1 *toplevel_layer_surface_from_surface(
 		struct wlr_surface *surface) {
 	struct wlr_layer_surface_v1 *layer;
@@ -126,6 +227,9 @@ static void arrange_surface(struct sway_output *output, const struct wlr_box *fu
 		}
 
 		wlr_scene_layer_surface_v1_configure(surface->scene, full_area, usable_area);
+#ifdef SD_CI_PROJECTOR_GROUPED_ARRANGE
+		ci_projector_arrange(surface, usable_area);
+#endif
 	}
 }
 
@@ -291,6 +395,9 @@ static void handle_node_destroy(struct wl_listener *listener, void *data) {
 	struct sway_layer_surface *layer =
 		wl_container_of(listener, layer, node_destroy);
 
+	#ifdef SD_CI_PROJECTOR_GROUPED_ARRANGE
+	ci_projector_forget(layer);
+#endif
 	stage_director_layer_destroyed(layer);
 
 	// destroy the scene descriptor straight away if it exists, otherwise
@@ -403,6 +510,9 @@ static void handle_unmap(struct wl_listener *listener, void *data) {
 	struct sway_layer_surface *surface = wl_container_of(
 			listener, surface, unmap);
 
+	#ifdef SD_CI_PROJECTOR_GROUPED_ARRANGE
+	ci_projector_forget(surface);
+#endif
 	stage_director_layer_unmapped(surface);
 
 	struct sway_seat *seat;

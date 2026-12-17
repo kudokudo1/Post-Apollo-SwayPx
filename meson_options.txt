@@ -13,3 +13,5 @@ option('sd-ci-news-scene-probe', type: 'boolean', value: false, description: 'CI
 option('sd-ci-real-weather-watch-layer', type: 'boolean', value: false, description: 'CI ONLY: select real mapped Weather layer through scene hit-test; never production')
 
 option('sd-ci-company-scene-actuation', type: 'boolean', value: false, description: 'PRIVATE CI ONLY: compile Company MapLibre wlroots scene setter; no production caller or authorization')
+
+option('sd-ci-projector-grouped-arrange', type: 'boolean', value: false, description: 'PRIVATE CI ONLY: group one qualified fixture layer and its native popups')
