@@ -21,6 +21,9 @@
 #include "sway/commands.h"
 #include "sway/input/cursor.h"
 #include "sway/input/post_apollo_autoscroll_runtime.h"
+#ifdef SD_AUTOSCROLL_OS_LIFECYCLE
+#include "sway/input/post_apollo_autoscroll_os_runtime.h"
+#endif
 #include "sway/input/post_apollo_autoscroll_source.h"
 #include "sway/input/keyboard.h"
 #include "sway/input/tablet.h"
@@ -330,6 +333,10 @@ static void handle_pointer_motion_relative(
 	struct sway_cursor *cursor = wl_container_of(listener, cursor, motion);
 	struct wlr_pointer_motion_event *e = data;
 	cursor_handle_activity_from_device(cursor, &e->pointer->base);
+#ifdef SD_AUTOSCROLL_OS_LIFECYCLE
+	/* The opt-in lifecycle has no managed authority or source promotion. */
+	(void)pa_os_runtime_motion(cursor->os_autoscroll, cursor, e);
+#endif
 	/* Default OFF: no input consumed. Preserve native compositor pairing. */
 	if (pa_autoscroll_runtime_motion(cursor->autoscroll,
 			&e->pointer->base, e->delta_x, e->delta_y)) {
@@ -395,6 +402,9 @@ static void handle_pointer_button(struct wl_listener *listener, void *data) {
 		cursor->seat, &event->pointer->base, event->time_msec,
 		server.session_lock.lock != NULL, event->button, event->state,
 		cursor->cursor->x, cursor->cursor->y);
+#ifdef SD_AUTOSCROLL_OS_LIFECYCLE
+	pa_os_runtime_observe_middle(cursor, event, weather_paired || company_paired);
+#endif
 	if (weather_paired || company_paired) {
 		return;
 	}
@@ -1062,6 +1072,9 @@ void sway_cursor_destroy(struct sway_cursor *cursor) {
 		return;
 	}
 
+#ifdef SD_AUTOSCROLL_OS_LIFECYCLE
+	pa_os_runtime_destroy_cursor(cursor);
+#endif
 	pa_autoscroll_runtime_destroy(cursor->autoscroll);
 	cursor->autoscroll = NULL;
 	wl_event_source_remove(cursor->hide_source);

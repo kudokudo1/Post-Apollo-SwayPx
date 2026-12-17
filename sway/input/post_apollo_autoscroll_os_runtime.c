@@ -1,8 +1,11 @@
-/* G4E6 unlinked native runtime. Do not add to shipping Meson or call
- * from production before reviewed shared-owner clearance and lifecycle
- * hooks exist. No raw seat/device/surface retained across callbacks. */
+/* Private native runtime. Optional lifecycle observes only until a
+ * reviewed scene authorizer and managed policy owner are available. No raw seat/device/surface retained across callbacks. */
 #include <math.h>
 #include <stddef.h>
+#include <stdlib.h>
+#include "sway/stage_director_company_pairing.h"
+#include "sway/stage_director_news_pairing.h"
+#include "sway/tree/root.h"
 #include <linux/input-event-codes.h>
 #include <wlr/types/wlr_pointer.h>
 #include <wlr/types/wlr_keyboard.h>
@@ -71,10 +74,28 @@ static bool scene_clear(struct pa_os_runtime *r,const struct pa_os_scroll_scene 
     *g=(struct pa_os_ingress_clearance){0};
     struct sway_seat *s=resolve(v);
     uint64_t revision=pa_os_layout_revision(r->layout);
-    if (!s || !revision || !r->clearance || !r->clearance(s,v,g) ||
+    if (!s || !revision) return false;
+#ifdef SD_AUTOSCROLL_OS_LIFECYCLE
+    uint32_t now=(uint32_t)v->read_ms;
+    struct sway_input_device *d=live_device(v->device_epoch);
+    if (!d) return false;
+    struct sd_pairing_snapshot weather=stage_director_news_pairing_snapshot(s,d->wlr_device,BTN_MIDDLE,now);
+    struct sd_pairing_snapshot company=stage_director_company_pairing_snapshot(s,d->wlr_device,BTN_MIDDLE,now);
+    if (!weather.valid || !company.valid || weather.armed || company.armed ||
+        weather.release_pending || company.release_pending ||
+        (r->controller.session.active && (r->weather_revision!=weather.revision ||
+            r->company_revision!=company.revision))) {
+        *g=(struct pa_os_ingress_clearance){0};
+        return false;
+    }
+    r->weather_revision=weather.revision;
+    r->company_revision=company.revision;
+#endif
+    if (!r->clearance || !r->clearance(s,v,g) ||
         g->layout_epoch!=revision || !g->layout_verified ||
         !g->no_conflicting_grab || !g->company_weather_clear) {
-        *g=(struct pa_os_ingress_clearance){0};return false;
+        *g=(struct pa_os_ingress_clearance){0};
+        return false;
     }
     return true;
 }
@@ -197,7 +218,7 @@ bool pa_os_runtime_middle(struct pa_os_runtime *r,struct sway_cursor *c,struct w
         return false;
     }
     struct pa_os_ingress_clearance g={0};
-    (void)scene_clear(r,&o.scene,&g);
+    if (!scene_clear(r,&o.scene,&g)) pa_os_runtime_cancel(r);
     bool consumed=pa_os_ingress_middle(&r->controller,&o,&g,c->cursor->x,c->cursor->y);
     if (r->controller.session.active && !r->timer) {
         r->timer=wl_event_loop_add_timer(server.wl_event_loop,timer_tick,r);
@@ -218,3 +239,38 @@ bool pa_os_runtime_motion(struct pa_os_runtime *r,struct sway_cursor *c,struct w
     }
     return true;
 }
+
+#ifdef SD_AUTOSCROLL_OS_LIFECYCLE
+/* The optional lifecycle observes real events without enabling managed
+ * mode. No reviewed scene authorizer exists; NULL always fails closed. */
+void pa_os_runtime_observe_middle(struct sway_cursor *c,
+        struct wlr_pointer_button_event *event, bool owner_consumed) {
+    if (owner_consumed || event->button!=BTN_MIDDLE) {
+        pa_os_runtime_cancel(c->os_autoscroll);
+        return;
+    }
+    if (!c->os_autoscroll) {
+        struct pa_os_runtime *r=calloc(1,sizeof(*r));
+        if (!r) return;
+        if (!pa_os_runtime_init(r,c->seat,&r->owned_layout,NULL) ||
+                !pa_os_layout_attach(&r->owned_layout,root->output_layout)) {
+            free(r);
+            return;
+        }
+        c->os_autoscroll=r;
+    }
+    /* Until reviewed policy exists, this must always pass through. */
+    (void)pa_os_runtime_middle(c->os_autoscroll,c,event);
+}
+void pa_os_runtime_destroy_cursor(struct sway_cursor *c) {
+    struct pa_os_runtime *r=c->os_autoscroll;
+    if (!r) return;
+    pa_os_runtime_finish(r);
+    if (r->owned_layout.layout) {
+        wl_list_remove(&r->owned_layout.change.link);
+        wl_list_remove(&r->owned_layout.destroy.link);
+    }
+    c->os_autoscroll=NULL;
+    free(r);
+}
+#endif

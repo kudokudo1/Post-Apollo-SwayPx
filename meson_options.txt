@@ -16,4 +16,5 @@ option('sd-ci-company-scene-actuation', type: 'boolean', value: false, descripti
 
 option('sd-ci-projector-grouped-arrange', type: 'boolean', value: false, description: 'PRIVATE CI ONLY: group one qualified fixture layer and its native popups')
 
+option('sd-autoscroll-os-lifecycle', type: 'boolean', value: false, description: 'Exercise the native Autoscroll lifecycle with managed mode still unavailable')
 option('sd-autoscroll-pairing-read', type: 'boolean', value: false, description: 'Build read-only native pairing snapshots; no caller or input activation')
