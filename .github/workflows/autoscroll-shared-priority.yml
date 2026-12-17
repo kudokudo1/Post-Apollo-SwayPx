@@ -17,7 +17,7 @@ jobs:
       - name: Preserve hard-off source and verify owner arbitration
         run: |
           grep -Fq '#define PA_AUTOSCROLL_LIVE_ACTIVATION 0' sway/input/post_apollo_autoscroll_runtime.c
-          ! grep -Eq 'post_apollo_autoscroll_os_(runtime|priority)\.c' sway/meson.build
+          if grep -Eq 'post_apollo_autoscroll_os_(runtime|priority)\.c' sway/meson.build; then exit 1; fi
           cc -std=c11 -Wall -Wextra -Werror -pedantic -Iinclude \
             sway/input/post_apollo_autoscroll.c sway/input/post_apollo_autoscroll_os_controller.c \
             sway/input/post_apollo_autoscroll_os_session.c sway/input/post_apollo_autoscroll_os_controls.c \
