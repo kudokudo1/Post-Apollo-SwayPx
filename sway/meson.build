@@ -335,6 +335,13 @@ else
 	company_scene_ci_args = []
 endif
 
+if get_option('sd-autoscroll-test-session')
+	if not get_option('sd-autoscroll-os-lifecycle')
+		error('Autoscroll test session requires the optional native lifecycle')
+	endif
+	company_scene_ci_args += '-DSD_AUTOSCROLL_TEST_SESSION=1'
+endif
+
 if wlroots_features['libinput_backend']
 	sway_sources += 'input/libinput.c'
 	# Real read-only libinput candidate probe, never a physical credential.

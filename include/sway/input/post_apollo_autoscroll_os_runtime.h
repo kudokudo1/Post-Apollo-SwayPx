@@ -38,11 +38,16 @@ void pa_os_runtime_retire_key(struct pa_os_runtime *,struct pa_os_key_binding *)
 bool pa_os_runtime_middle(struct pa_os_runtime *,struct sway_cursor *,struct wlr_pointer_button_event *);
 bool pa_os_runtime_motion(struct pa_os_runtime *,struct sway_cursor *,struct wlr_pointer_motion_event *);
 /* Observation-only integration. No physical verification or managed-mode selection. */
-void pa_os_runtime_observe_middle(struct sway_cursor *, struct wlr_pointer_button_event *, bool owner_consumed);
+bool pa_os_runtime_observe_middle(struct sway_cursor *, struct wlr_pointer_button_event *, bool owner_consumed);
 void pa_os_runtime_destroy_cursor(struct sway_cursor *);
 #ifdef SD_AUTOSCROLL_OS_LIFECYCLE
 void pa_os_native_transition_seat(struct sway_seat *);
 void pa_os_native_transition_scene(void);
+#ifdef SD_AUTOSCROLL_TEST_SESSION
+void pa_os_test_key(struct sway_keyboard *,const struct wlr_keyboard_key_event *);
+void pa_os_test_retire_key(struct sway_keyboard *);
+bool pa_os_test_enabled(void);
+#endif
 #endif
 void pa_os_runtime_cancel(struct pa_os_runtime *);
 void pa_os_runtime_invalidate(struct pa_os_runtime *);

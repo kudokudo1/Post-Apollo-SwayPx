@@ -44,3 +44,35 @@ Positive physical source evidence, user control and actual client delivery
 also remain unqualified. The cursor-owned lifecycle still installs a null
 authorizer, does not select managed mode or consume or emit input, and does
 not compile into ordinary builds.
+
+### Separately gated physical test candidate
+
+A normal build still excludes the native test route. A dedicated candidate
+requires `sd-autoscroll-pairing-read=true`,
+`sd-autoscroll-os-lifecycle=true`, and `sd-autoscroll-test-session=true`.
+Even that binary does not select managed mode unless its own startup
+environment explicitly contains `POST_APOLLO_AUTOSCROLL_TEST_SESSION=1`.
+The user then must arm the disarmed seat using a fresh device-owned Scroll
+Lock press. Escape, focus/scene changes, competing owners and physical traffic
+outside the claimed gesture cancel. The ordinary standalone middle-click
+path stays untouched unless all native gates admit that exact gesture.
+When the native timer cannot be installed, the original press passes
+through and does not create new release debt.
+
+Only direct focused native XDG content is eligible, not layer-shell,
+XWayland, popups/subsurfaces or pointer/keyboard grabs. Motion and delayed
+axes revalidate the original libinput pointer and its kernel ancestry, not
+a device name or an application declaration. Kernel ancestry supports
+eligibility; it is not a cryptographic claim about hardware. No virtual
+or source-free positive was substituted for an operator's physical test.
+
+After a separately approved launch, use a focused native Wayland terminal
+with scrollback: confirm middle click works before arming, enable from a
+fresh hardware Scroll Lock, middle click over content and move the mouse.
+Escape or a second middle click should stop; focus loss should never send
+axes to another client. Check Escape with the starting middle still held,
+then release and confirm subsequent ordinary clicks pair normally. Test
+native touchpad/unsupported source only as negatives, without changing
+its settings. Exiting the isolated test session drops the runtime opt-in.
+Do not add the env flag to an existing regular session or startup before
+an operator-approved bundled candidate is ready.
