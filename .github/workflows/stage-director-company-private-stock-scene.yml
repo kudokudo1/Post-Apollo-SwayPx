@@ -1,0 +1,38 @@
+name: Company private stock scene transaction
+on:
+  pull_request:
+    paths:
+      - 'include/sway/stage_director_company_pre_admission.h'
+      - 'sway/stage_director_company_pre_admission.c'
+      - 'tests/stage_director/test_company_pre_admission*.c'
+      - 'tests/stage_director/test_company_pre_admission*.h'
+      - '.github/workflows/stage-director-company-private-stock-scene.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  exact-stock-scene-no-input:
+    runs-on: ubuntu-24.04
+    container: fedora:44
+    timeout-minutes: 8
+    steps:
+      - run: dnf install -y --setopt=install_weak_deps=False gcc git pkgconf-pkg-config wayland-devel wlroots-devel pixman-devel util-linux
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Apply and retire only the held Company's synthetic stock scene node
+        run: |
+          set -euo pipefail
+          dir=$(mktemp -d)
+          trap 'rm -rf "$dir"' EXIT
+          chmod 755 "$dir"
+          cc -std=c11 -Wall -Wextra -Werror -Iinclude \
+            -DWLR_USE_UNSTABLE -DSD_COMPANY_STOCK_SCENE_WITNESS \
+            tests/stage_director/test_company_pre_admission.c \
+            sway/stage_director_company_pre_admission.c \
+            sway/stage_director_company_actor_pair.c \
+            sway/stage_director_company_birth_pidfd.c \
+            sway/stage_director_process_evidence.c sway/stage_director_process_linux.c \
+            sway/stage_director_company_wire_policy.c sway/stage_director_viewport.c \
+            -o "$dir/company-scene" $(pkg-config --cflags --libs wayland-server wlroots-0.20 pixman-1)
+          for n in {1..10}; do timeout 5s runuser -u nobody -- "$dir/company-scene"; done

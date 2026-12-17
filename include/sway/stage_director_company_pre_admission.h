@@ -38,6 +38,8 @@ struct stage_director_company_pre_admission {
     struct wl_resource *role, *host, *actor;
     struct wl_event_source *timeout, *pid_exit;
     struct wl_listener role_destroy, host_destroy, actor_destroy;
+    void (*retire_private_scene)(void *context);
+    void *retire_context;
 };
 
 bool stage_director_company_pre_admission_begin(
@@ -57,6 +59,11 @@ bool stage_director_company_pre_admission_current(
     const struct stage_director_company_pre_admission_seat *seat,
     const struct stage_director_company_actor_pair_evidence *fresh,
     struct stage_director_company_birth_pidfd *source_birth);
+// A private fixture may register one once-only synchronous teardown. It
+// must not re-enter the ledger and cannot receive privilege from this API.
+bool stage_director_company_pre_admission_watch_private_scene(
+    struct stage_director_company_pre_admission *state,
+    void (*retire)(void *context), void *context);
 void stage_director_company_pre_admission_close(
     struct stage_director_company_pre_admission *state);
 
