@@ -40,12 +40,15 @@ jobs:
           wayland-scanner server-header \
             protocols/post-apollo-company-vector-v1.xml \
             "$RUNNER_TEMP/m28b/post-apollo-company-vector-v1-protocol.h"
+          wayland-scanner client-header \
+            protocols/post-apollo-company-vector-v1.xml \
+            "$RUNNER_TEMP/m28b/post-apollo-company-vector-v1-client-protocol.h"
           wayland-scanner private-code \
             protocols/post-apollo-company-vector-v1.xml \
             "$RUNNER_TEMP/m28b/post-apollo-company-vector-v1-protocol.c"
           cc -std=c11 -O2 -Wall -Wextra -Werror -pedantic \
             -Iinclude -I"$RUNNER_TEMP/m28b" \
-            $(pkg-config --cflags wayland-server) \
+            $(pkg-config --cflags wayland-server wayland-client) \
             sway/stage_director_viewport.c \
             sway/stage_director_company_wire_policy.c \
             sway/stage_director_company_viewport_state.c \
@@ -57,7 +60,7 @@ jobs:
             "$RUNNER_TEMP/m28b/post-apollo-company-vector-v1-protocol.c" \
             tests/stage_director/test_company_private_wire.c \
             -o "$RUNNER_TEMP/m28b/native" \
-            $(pkg-config --libs wayland-server)
+            $(pkg-config --libs wayland-server wayland-client)
           "$RUNNER_TEMP/m28b/native"
       - name: Compile real kernel pidfd and M27 origin tests
         shell: bash
