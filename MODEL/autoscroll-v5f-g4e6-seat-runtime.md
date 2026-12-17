@@ -21,3 +21,26 @@ Actual production owner clearance, full scene ABA, shared Company/Weather first 
 ## NEXT
 
 Verify native runtime, reconcile shared owners and add complete scene invalidation and production default-off config/indicator, then approved installed desktop acceptance. 
+
+### Optional lifecycle: synchronous scene veto
+
+In the optional lifecycle build a scene read is now vetoed unless the actual
+seat operation is Sway's default (not merely "no Wayland grab"), both compositor
+transaction queues are clear, and neither keyboard nor pointer has an active
+grab. The actual owner epochs must still identify the same seat, attached
+device, target and output. The hit must be the mapped XDG view's own root
+surface, both input foci must equal that surface, and the leaf's committed
+workspace must be the active committed workspace of the same output.
+
+Pointer and keyboard focus-change signals and both grab-begin signals cancel
+the engine synchronously, including a leave-and-return between timer reads.
+They do not destroy an outstanding release debt. The native workspace owner
+and every Sway seatop replacement also disarm and advance the affected seat's
+existing policy generation. Dirty transaction enqueue, promotion and apply
+advance all participating seat generations conservatively; no transition
+creates a new source or authorizer. This holds even if the original workspace
+or seatop returns before the next read.
+Positive physical source evidence, user control and actual client delivery
+also remain unqualified. The cursor-owned lifecycle still installs a null
+authorizer, does not select managed mode or consume or emit input, and does
+not compile into ordinary builds.

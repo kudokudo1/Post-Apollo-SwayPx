@@ -21,6 +21,9 @@
 #include "sway/scene_descriptor.h"
 #include "sway/input/cursor.h"
 #include "sway/input/input-manager.h"
+#ifdef SD_AUTOSCROLL_OS_LIFECYCLE
+#include "sway/input/post_apollo_autoscroll_os_runtime.h"
+#endif
 #include "sway/input/keyboard.h"
 #include "sway/input/libinput.h"
 #include "sway/input/seat.h"
@@ -1149,6 +1152,9 @@ static void set_workspace(struct sway_seat *seat,
 		}
 	}
 
+#ifdef SD_AUTOSCROLL_OS_LIFECYCLE
+	pa_os_native_transition_seat(seat);
+#endif
 	ipc_event_workspace(seat->workspace, new_ws, "focus");
 	seat->workspace = new_ws;
 }
@@ -1755,6 +1761,9 @@ void seatop_rebase(struct sway_seat *seat, uint32_t time_msec) {
 }
 
 void seatop_end(struct sway_seat *seat) {
+#ifdef SD_AUTOSCROLL_OS_LIFECYCLE
+	if (seat->seatop_impl) pa_os_native_transition_seat(seat);
+#endif
 	if (seat->seatop_impl && seat->seatop_impl->end) {
 		seat->seatop_impl->end(seat);
 	}

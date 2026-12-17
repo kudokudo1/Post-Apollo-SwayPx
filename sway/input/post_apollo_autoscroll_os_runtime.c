@@ -1,8 +1,11 @@
-/* G4E6 unlinked native runtime. Do not add to shipping Meson or call
- * from production before reviewed shared-owner clearance and lifecycle
- * hooks exist. No raw seat/device/surface retained across callbacks. */
+/* Private native runtime. Optional lifecycle observes only until a
+ * reviewed scene authorizer and managed policy owner are available. No raw seat/device/surface retained across callbacks. */
 #include <math.h>
 #include <stddef.h>
+#include <stdlib.h>
+#include "sway/stage_director_company_pairing.h"
+#include "sway/stage_director_news_pairing.h"
+#include "sway/tree/root.h"
 #include <linux/input-event-codes.h>
 #include <wlr/types/wlr_pointer.h>
 #include <wlr/types/wlr_keyboard.h>
@@ -71,10 +74,32 @@ static bool scene_clear(struct pa_os_runtime *r,const struct pa_os_scroll_scene 
     *g=(struct pa_os_ingress_clearance){0};
     struct sway_seat *s=resolve(v);
     uint64_t revision=pa_os_layout_revision(r->layout);
-    if (!s || !revision || !r->clearance || !r->clearance(s,v,g) ||
+    if (!s || !revision) return false;
+#ifdef SD_AUTOSCROLL_OS_LIFECYCLE
+    struct sway_input_device *live=live_device(v->device_epoch);
+    if (!live || !pa_os_native_scene_matches(s,live->wlr_device,v)) return false;
+#endif
+#ifdef SD_AUTOSCROLL_OS_LIFECYCLE
+    uint32_t now=(uint32_t)v->read_ms;
+    struct sway_input_device *d=live_device(v->device_epoch);
+    if (!d) return false;
+    struct sd_pairing_snapshot weather=stage_director_news_pairing_snapshot(s,d->wlr_device,BTN_MIDDLE,now);
+    struct sd_pairing_snapshot company=stage_director_company_pairing_snapshot(s,d->wlr_device,BTN_MIDDLE,now);
+    if (!weather.valid || !company.valid || weather.armed || company.armed ||
+        weather.release_pending || company.release_pending ||
+        (r->controller.session.active && (r->weather_revision!=weather.revision ||
+            r->company_revision!=company.revision))) {
+        *g=(struct pa_os_ingress_clearance){0};
+        return false;
+    }
+    r->weather_revision=weather.revision;
+    r->company_revision=company.revision;
+#endif
+    if (!r->clearance || !r->clearance(s,v,g) ||
         g->layout_epoch!=revision || !g->layout_verified ||
         !g->no_conflicting_grab || !g->company_weather_clear) {
-        *g=(struct pa_os_ingress_clearance){0};return false;
+        *g=(struct pa_os_ingress_clearance){0};
+        return false;
     }
     return true;
 }
@@ -197,7 +222,7 @@ bool pa_os_runtime_middle(struct pa_os_runtime *r,struct sway_cursor *c,struct w
         return false;
     }
     struct pa_os_ingress_clearance g={0};
-    (void)scene_clear(r,&o.scene,&g);
+    if (!scene_clear(r,&o.scene,&g)) pa_os_runtime_cancel(r);
     bool consumed=pa_os_ingress_middle(&r->controller,&o,&g,c->cursor->x,c->cursor->y);
     if (r->controller.session.active && !r->timer) {
         r->timer=wl_event_loop_add_timer(server.wl_event_loop,timer_tick,r);
@@ -218,3 +243,79 @@ bool pa_os_runtime_motion(struct pa_os_runtime *r,struct sway_cursor *c,struct w
     }
     return true;
 }
+
+#ifdef SD_AUTOSCROLL_OS_LIFECYCLE
+/* Owner signals invalidate the active engine synchronously, including
+ * a focus/grab ABA before the next timer read. The paired release debt
+ * belongs to the original click and survives this cancellation. */
+#define PA_CANCEL_ON(member) \
+static void cancel_on_##member(struct wl_listener *listener,void *data) { \
+    (void)data; \
+    struct pa_os_runtime *r=wl_container_of(listener,r,member); \
+    pa_os_runtime_cancel(r); \
+}
+PA_CANCEL_ON(pointer_focus)
+PA_CANCEL_ON(keyboard_focus)
+PA_CANCEL_ON(pointer_grab)
+PA_CANCEL_ON(keyboard_grab)
+#undef PA_CANCEL_ON
+
+/* Use the established policy generation rather than a separate clock.
+ * Invalidation keeps the exact outstanding middle-release slot. Native
+ * workspace and seatop transitions are seat-local; scene transactions
+ * can move an output/target for any seat and conservatively revoke all. */
+void pa_os_native_transition_seat(struct sway_seat *seat) {
+    if (seat && seat->cursor) pa_os_runtime_invalidate(seat->cursor->os_autoscroll);
+}
+void pa_os_native_transition_scene(void) {
+    if (!server.input) return;
+    struct sway_seat *seat=NULL;
+    wl_list_for_each(seat,&server.input->seats,link) pa_os_native_transition_seat(seat);
+}
+
+/* The optional lifecycle observes real events without enabling managed
+ * mode. No reviewed scene authorizer exists; NULL always fails closed. */
+void pa_os_runtime_observe_middle(struct sway_cursor *c,
+        struct wlr_pointer_button_event *event, bool owner_consumed) {
+    if (owner_consumed || event->button!=BTN_MIDDLE) {
+        pa_os_runtime_cancel(c->os_autoscroll);
+        return;
+    }
+    if (!c->os_autoscroll) {
+        struct pa_os_runtime *r=calloc(1,sizeof(*r));
+        if (!r) return;
+        if (!pa_os_runtime_init(r,c->seat,&r->owned_layout,NULL) ||
+                !pa_os_layout_attach(&r->owned_layout,root->output_layout)) {
+            free(r);
+            return;
+        }
+        struct wlr_seat *seat=c->seat->wlr_seat;
+        r->pointer_focus.notify=cancel_on_pointer_focus;
+        r->keyboard_focus.notify=cancel_on_keyboard_focus;
+        r->pointer_grab.notify=cancel_on_pointer_grab;
+        r->keyboard_grab.notify=cancel_on_keyboard_grab;
+        wl_signal_add(&seat->pointer_state.events.focus_change,&r->pointer_focus);
+        wl_signal_add(&seat->keyboard_state.events.focus_change,&r->keyboard_focus);
+        wl_signal_add(&seat->events.pointer_grab_begin,&r->pointer_grab);
+        wl_signal_add(&seat->events.keyboard_grab_begin,&r->keyboard_grab);
+        c->os_autoscroll=r;
+    }
+    /* Until reviewed policy exists, this must always pass through. */
+    (void)pa_os_runtime_middle(c->os_autoscroll,c,event);
+}
+void pa_os_runtime_destroy_cursor(struct sway_cursor *c) {
+    struct pa_os_runtime *r=c->os_autoscroll;
+    if (!r) return;
+    pa_os_runtime_finish(r);
+    wl_list_remove(&r->pointer_focus.link);
+    wl_list_remove(&r->keyboard_focus.link);
+    wl_list_remove(&r->pointer_grab.link);
+    wl_list_remove(&r->keyboard_grab.link);
+    if (r->owned_layout.layout) {
+        wl_list_remove(&r->owned_layout.change.link);
+        wl_list_remove(&r->owned_layout.destroy.link);
+    }
+    c->os_autoscroll=NULL;
+    free(r);
+}
+#endif
