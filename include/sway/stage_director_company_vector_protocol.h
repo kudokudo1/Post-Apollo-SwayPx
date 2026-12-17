@@ -95,4 +95,10 @@ stage_director_company_vector_protocol_digest_evidence(
 void stage_director_company_vector_protocol_revoke(void);
 void stage_director_company_vector_protocol_finish(void);
 
+/* Internal compositor callback from successful same-seat libinput selection.
+ * Returns false on a failed issuance, always true when feature is off. */
+struct wlr_seat;
+bool stage_director_company_vector_protocol_note_physical_choice(
+	struct wlr_seat *seat);
+
 #endif
