@@ -1,0 +1,19 @@
+name: Projector seat epoch handoff
+on:
+  pull_request:
+    paths:
+      - "tests/stage_director/projector_seat_epoch_handoff.c"
+      - ".github/workflows/projector-seat-epoch-handoff.yml"
+permissions:
+  contents: read
+jobs:
+  typed-handoff:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: |
+          cc -std=c11 -Wall -Wextra -Werror -pedantic tests/stage_director/projector_seat_epoch_handoff.c -o "$RUNNER_TEMP/projector-handoff"
+          "$RUNNER_TEMP/projector-handoff"
