@@ -1,0 +1,50 @@
+name: SwayPX Stage Director Two-Drawable Cord Receipt (CI only)
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - "include/sway/stage_director_cord_move.h"
+      - "sway/stage_director_cord_move.c"
+      - "tests/test_stage_director_cord_move.c"
+      - "tests/stage_director/*cord_atomic*"
+      - ".github/workflows/stage-director-cord-atomic-ci.yml"
+permissions:
+  contents: read
+jobs:
+  prepared-scene:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Compile isolated state gate without Wayland dependency
+        run: |
+          set -euo pipefail
+          cc -std=c11 -Wall -Wextra -Werror -pedantic -fsanitize=undefined -Iinclude               sway/stage_director_cord_move.c tests/test_stage_director_cord_move.c               -o "$RUNNER_TEMP/sd-cord-unit"
+          "$RUNNER_TEMP/sd-cord-unit"
+      - uses: cachix/install-nix-action@v31
+        with:
+          extra_nix_config: |
+            max-jobs = 2
+            cores = 2
+      - name: Build disposable overlaid compositor and pinned capture tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -B tests/stage_director/ci_inject_cord_atomic.py
+          compositor="$(nix build .#swayfx-unwrapped-git --no-link --print-out-paths --show-trace | tail -n 1)"
+          mesa="$(nix eval --raw --impure --expr 'let f = builtins.getFlake (toString ./.); in f.inputs.nixpkgs.legacyPackages.x86_64-linux.mesa.outPath')"
+          grim="$(nix build --impure --expr '(builtins.getFlake (toString ./.)).inputs.nixpkgs.legacyPackages.x86_64-linux.grim' --no-link --print-out-paths | tail -n 1)"
+          test -x "$compositor/bin/sway"
+          test -x "$grim/bin/grim"
+          test -r "$mesa/share/glvnd/egl_vendor.d/50_mesa.json"
+          echo "CORD_CI_SWAY=$compositor/bin/sway" >> "$GITHUB_ENV"
+          echo "STAGE_DIRECTOR_TEST_GRIM=$grim/bin/grim" >> "$GITHUB_ENV"
+          echo "STAGE_DIRECTOR_MESA_DIR=$mesa" >> "$GITHUB_ENV"
+      - name: Use existing CI-only GPU buffer permission fence and take real screenshots
+        shell: bash
+        run: |
+          set -euo pipefail
+          sed 's@tests/stage_director/headless_sway_smoke.sh@tests/stage_director/ci_headless_cord_atomic.sh@'             tests/stage_director/ci_udmabuf_smoke.sh > "$RUNNER_TEMP/cord-udmabuf.sh"
+          bash "$RUNNER_TEMP/cord-udmabuf.sh" "$CORD_CI_SWAY"
