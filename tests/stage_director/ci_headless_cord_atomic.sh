@@ -75,10 +75,12 @@ if [[ -n "${POST_APOLLO_CI_CORD_PEERS:-}" ]]; then
   done
   grep -q "$stamp step=0" "$runtime/sway.log"
 fi
-for step in 0 1 2 3 4; do
+steps=(0 1 2 3 4)
+if [[ -n "${POST_APOLLO_CI_CORD_PEERS:-}" ]]; then steps+=(5 6); fi
+for step in "${steps[@]}"; do
   printf '%s\n' "$step" > "$runtime/step.new"; mv "$runtime/step.new" "$runtime/step"
   expected=old; [[ "$step" == 3 ]] && expected=new
-  if [[ -n "${POST_APOLLO_CI_CORD_PEERS:-}" && "$step" -ge 3 ]]; then
+  if [[ -n "${POST_APOLLO_CI_CORD_PEERS:-}" && "$step" -ge 3 && "$step" -le 4 ]]; then
     printf '%s\n' "$((step-2))" > "$runtime/lead-step.new"
     mv "$runtime/lead-step.new" "$runtime/sd-cord-layer-step"
   fi

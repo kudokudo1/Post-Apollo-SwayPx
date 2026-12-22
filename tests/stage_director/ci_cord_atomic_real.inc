@@ -8,7 +8,7 @@ static struct {
 	struct wlr_buffer *observed;
 	struct sd_cord_move move;
 	struct sd_cord_owner owner;
-	struct wlr_scene_tree *tree;
+	struct wlr_scene_tree *tree, *old_actor;
 	struct wlr_scene_buffer *mirrored;
 	struct sway_output *output;
 	unsigned step;
@@ -55,6 +55,69 @@ static bool native_cord_place(struct sway_container *c, struct sway_output *o,
 	return true;
 }
 
+// Use the same retained-buffer pattern as the Social resize backstop,
+// but outside the moving actor tree: the old module and complete old wire
+// remain the only visible output cohort until both replacements are ready.
+struct native_cord_copy {
+	struct wlr_scene_tree *tree;
+	unsigned copied;
+	bool failed;
+};
+static bool native_cord_reject_input(struct wlr_scene_buffer *buffer,
+		double *sx, double *sy) {
+	(void)buffer;
+	(void)sx;
+	(void)sy;
+	return false;
+}
+static void native_cord_copy_buffer(struct wlr_scene_buffer *source,
+		int x, int y, void *data) {
+	struct native_cord_copy *copy = data;
+	if (copy->failed || !source->buffer) return;
+	struct wlr_scene_buffer *node = wlr_scene_buffer_create(copy->tree, source->buffer);
+	if (!node) { copy->failed = true; return; }
+	wlr_scene_node_set_position(&node->node, x, y);
+	wlr_scene_buffer_set_dest_size(node, source->dst_width, source->dst_height);
+	wlr_scene_buffer_set_opaque_region(node, &source->opaque_region);
+	wlr_scene_buffer_set_opacity(node, source->opacity);
+	wlr_scene_buffer_set_filter_mode(node, source->filter_mode);
+	wlr_scene_buffer_set_transfer_function(node, source->transfer_function);
+	wlr_scene_buffer_set_primaries(node, source->primaries);
+	wlr_scene_buffer_set_source_box(node, &source->src_box);
+	wlr_scene_buffer_set_transform(node, source->transform);
+	wlr_scene_buffer_set_corner_radii(node, source->corners);
+	node->point_accepts_input = native_cord_reject_input;
+	copy->copied++;
+}
+
+static bool native_cord_hold_actor(void) {
+	struct sway_view *view = native_cord_ci.actor->view;
+	int x, y, parent_x, parent_y;
+	if (native_cord_ci.old_actor ||
+			!wlr_scene_node_coords(&view->content_tree->node, &x, &y) ||
+			!wlr_scene_node_coords(&native_cord_ci.tree->node, &parent_x, &parent_y))
+		return false;
+	struct wlr_scene_tree *old = wlr_scene_tree_create(native_cord_ci.tree);
+	if (!old) return false;
+	struct native_cord_copy copy = {.tree=old};
+	wlr_scene_node_set_position(&old->node, x-parent_x, y-parent_y);
+	wlr_scene_node_for_each_buffer(&view->content_tree->node, native_cord_copy_buffer, &copy);
+	if (copy.failed || !copy.copied) {
+		wlr_scene_node_destroy(&old->node);
+		return false;
+	}
+	native_cord_ci.old_actor = old;
+	wlr_scene_node_set_enabled(&view->scene_tree->node, false);
+	return true;
+}
+
+static void native_cord_reveal_inside_frame(void) {
+	if (!native_cord_ci.old_actor) return;
+	wlr_scene_node_set_enabled(&native_cord_ci.actor->view->scene_tree->node, true);
+	wlr_scene_node_destroy(&native_cord_ci.old_actor->node);
+	native_cord_ci.old_actor = NULL;
+}
+
 static int native_cord_schedule(void *data) {
 	(void)data;
 	wlr_output_schedule_frame(native_cord_ci.output->wlr_output);
@@ -78,8 +141,14 @@ static void native_cord_forget(struct wl_listener *listener, void *data) {
 
 static bool native_cord_apply(void *data, const struct sd_cord_frame *f) {
 	(void)data;
-	if (!native_cord_place(native_cord_ci.actor, native_cord_ci.output, f->to)) return false;
+	struct sd_cord_rect actual = native_cord_pose(native_cord_ci.actor, native_cord_ci.output);
+	if (native_cord_ci.old_actor) {
+		if (actual.x != f->to.x || actual.y != f->to.y ||
+				actual.width != f->to.width || actual.height != f->to.height)
+			return false;
+	} else if (!native_cord_place(native_cord_ci.actor, native_cord_ci.output, f->to)) return false;
 	wlr_scene_buffer_set_buffer(native_cord_ci.mirrored, (struct wlr_buffer *)f->buffer);
+	native_cord_reveal_inside_frame();
 	return true;
 }
 
@@ -154,12 +223,31 @@ static void native_cord_before_scene(struct sway_output *output, const char *pee
 	unsigned step = 0;
 	int scanned = fscanf(input, "%u", &step);
 	fclose(input);
-	if (scanned != 1 || step != native_cord_ci.step + 1 || step > 4) return;
+	if (native_cord_ci.old_actor)
+		wlr_scene_node_set_enabled(&actor->view->scene_tree->node, false);
+	if (scanned != 1 || step != native_cord_ci.step + 1 || step > 6) return;
 	if (step == 1) {
 		if (!sd_cord_propose(&native_cord_ci.move, native_cord_ci.owner, 1, old, next)) abort();
 	} else if (step == 2) {
-		// Delayed layer commit: previous real actor and mirrored wire must stay.
-		if (committed != native_cord_ci.observed) abort();
+		// Intentionally move the actual XDG transaction ahead of its wire.
+		// Only the retained XDG pixels and old wire may be seen in this frame.
+		if (committed != native_cord_ci.observed || !native_cord_hold_actor() ||
+				!native_cord_place(actor, output, next)) abort();
+		wlr_scene_node_set_enabled(&actor->view->scene_tree->node, false);
+		sway_log(SWAY_INFO, "SD_CORD_ATOMIC_NATIVE held old pixels with native current y=%d",
+			native_cord_pose(actor, output).y);
+	} else if (step == 5) {
+		// Start a second hidden-movement trial, then drop it instead of
+		// revealing a target for which the client never supplies a wire.
+		if (!sd_cord_propose(&native_cord_ci.move, native_cord_ci.owner, 3, old, next) ||
+				!native_cord_hold_actor() || !native_cord_place(actor, output, next)) abort();
+		wlr_scene_node_set_enabled(&actor->view->scene_tree->node, false);
+	} else if (step == 6) {
+		if (!native_cord_ci.old_actor || committed != native_cord_ci.observed ||
+				!native_cord_place(actor, output, old)) abort();
+		(void)sd_cord_release(&native_cord_ci.move, native_cord_ci.owner);
+		(void)sd_cord_revoke(&native_cord_ci.move, native_cord_ci.owner);
+		native_cord_reveal_inside_frame();
 	} else {
 		// No buffer, or same old buffer, is not staged readiness.
 		if (committed == native_cord_ci.observed) return;
@@ -172,11 +260,10 @@ static void native_cord_before_scene(struct sway_output *output, const char *pee
 		if (!sd_cord_stage(&native_cord_ci.move, (struct sd_cord_frame){
 				native_cord_ci.owner, serial, from, to, (uintptr_t)staged}) ||
 				!sd_cord_commit(&native_cord_ci.move, native_cord_ci.owner,
-					serial, native_cord_pose(actor, output), native_cord_apply, NULL)) abort();
+					serial, from, native_cord_apply, NULL)) abort();
 		wlr_buffer_unlock(native_cord_ci.observed);
 		native_cord_ci.observed = staged;
 	}
 	native_cord_ci.step = step;
 	sway_log(SWAY_INFO, "SD_CORD_ATOMIC_NATIVE step=%u", step);
-	if (step == 4) { (void)sd_cord_release(&native_cord_ci.move, native_cord_ci.owner); }
 }
