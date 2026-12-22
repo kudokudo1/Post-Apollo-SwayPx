@@ -121,7 +121,7 @@ static void stage(struct wl_client *client, struct wl_resource *resource,
 			shm.format != DRM_FORMAT_ARGB8888 ||
 			buffer->width != (int)wire.grant.buffer_width ||
 			buffer->height != (int)wire.grant.buffer_height ||
-			shm.stride != wire.grant.buffer_width * 4) {
+			shm.stride != (int)wire.grant.buffer_width * 4) {
 		if (buffer) wlr_buffer_unlock(buffer);
 		failed(serial, POST_APOLLO_CORD_MOVE_V1_FAILURE_INVALID_BUFFER);
 		return;
