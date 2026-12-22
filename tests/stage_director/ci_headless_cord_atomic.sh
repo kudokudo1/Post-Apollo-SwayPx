@@ -17,6 +17,7 @@ stamp=SD_CORD_ATOMIC_CI
 if [[ "${CORD_CI_REAL_NATIVE:-}" == 1 ]]; then
   export POST_APOLLO_CI_CORD_PEERS="$runtime/peers"
   stamp=SD_CORD_ATOMIC_NATIVE
+  export STAGE_DIRECTOR_CI_SOCIAL_NATIVE_MOVE=1
 fi
 qt_probe=""
 unset POST_APOLLO_CI_QT_CORD_PIXELS
@@ -74,6 +75,22 @@ if [[ -n "${POST_APOLLO_CI_CORD_PEERS:-}" ]]; then
     kill -0 "$pid"; sleep .05
   done
   grep -q "$stamp step=0" "$runtime/sway.log"
+  swaymsg="${sway%/*}/swaymsg"
+  socket=""
+  for candidate in "$runtime"/sway-ipc.*.sock; do
+    if [[ -S "$candidate" ]]; then socket="$candidate"; break; fi
+  done
+  [[ -x "$swaymsg" && -n "$socket" ]]
+  cmd() {
+    "$swaymsg" -s "$socket" -r "$1" | python3 -c 'import json,sys;x=json.load(sys.stdin);assert len(x)==1 and x[0].get("success") is True,x'
+  }
+  cid="$("$swaymsg" -s "$socket" -r -t get_tree |
+    python3 -c 'import json,sys
+def walk(x):
+ if x.get("pid")==int(sys.argv[1]) and x.get("app_id")=="sd-ci-cord-actor": yield x["id"]
+ for child in x.get("nodes",[])+x.get("floating_nodes",[]): yield from walk(child)
+found=list(walk(json.load(sys.stdin)));assert len(found)==1,found
+print(found[0])' "$actor_pid")"
 fi
 steps=(0 1 2 3 4)
 if [[ -n "${POST_APOLLO_CI_CORD_PEERS:-}" ]]; then steps+=(5 6); fi
@@ -83,6 +100,12 @@ for step in "${steps[@]}"; do
   if [[ -n "${POST_APOLLO_CI_CORD_PEERS:-}" && "$step" -ge 3 && "$step" -le 4 ]]; then
     printf '%s\n' "$((step-2))" > "$runtime/lead-step.new"
     mv "$runtime/lead-step.new" "$runtime/sd-cord-layer-step"
+  fi
+  if [[ -n "${POST_APOLLO_CI_CORD_PEERS:-}" && "$step" == 2 ]]; then
+    cmd "[con_id=$cid] focus"
+    cmd "seat - cursor set 85 62"
+    cmd "seat - cursor ci-social-start-move 1"
+    cmd "seat - cursor ci-social-step 0 50"
   fi
   got=none
   for ((i=0;i<75;i++)); do
@@ -98,4 +121,7 @@ for step in "${steps[@]}"; do
   done
   [[ "$got" == "$expected" ]] && grep -q "$stamp step=$step" "$runtime/sway.log"
   echo "PASS sampled actual wlroots output pixels step=$step frame=$got"
+  if [[ -n "${POST_APOLLO_CI_CORD_PEERS:-}" && "$step" == 3 ]]; then
+    cmd "seat - cursor ci-social-end 1"
+  fi
 done

@@ -1,5 +1,6 @@
 /* Real disposable Wayland actor admission. Source remains runner-only. */
 #include <unistd.h>
+#include <math.h>
 #include "sway/layers.h"
 
 static struct {
@@ -14,7 +15,7 @@ static struct {
 	unsigned step;
 	struct wl_listener actor_unmap, lead_unmap, output_destroy;
 	struct wl_event_source *timer;
-	bool retired;
+	bool retired, seat_moved;
 } native_cord_ci;
 
 static bool native_cord_peer(struct wlr_surface *surface, long expected) {
@@ -154,6 +155,27 @@ static bool native_cord_apply(void *data, const struct sd_cord_frame *f) {
 	return true;
 }
 
+// Called only by the disposable production-seatop source overlay. Other
+// actors and non-CI compositors have no path through this test seam.
+bool sd_ci_native_cord_motion(struct sway_container *actor, double x, double y);
+bool sd_ci_native_cord_motion(struct sway_container *actor, double x, double y) {
+	if (!actor || actor != native_cord_ci.actor ||
+			native_cord_ci.step != 1 || native_cord_ci.move.phase != SD_CORD_PROPOSED)
+		return false;
+	if (!native_cord_ci.seat_moved) {
+		const struct sd_cord_rect to = native_cord_ci.move.pending.to;
+		if (!isfinite(x) || !isfinite(y) ||
+				fabs(x-native_cord_ci.output->lx-to.x) > .5 ||
+				fabs(y-native_cord_ci.output->ly-to.y) > .5 ||
+				!native_cord_hold_actor() ||
+				!native_cord_place(actor, native_cord_ci.output, to)) abort();
+		wlr_scene_node_set_enabled(&actor->view->scene_tree->node, false);
+		native_cord_ci.seat_moved = true;
+		sway_log(SWAY_INFO, "SD_CORD_ATOMIC_NATIVE exact seatop held old pixels");
+	}
+	return true;
+}
+
 static void native_cord_before_scene(struct sway_output *output, const char *peers) {
 	if (native_cord_ci.retired) return;
 	FILE *input = fopen(peers, "r");
@@ -233,9 +255,9 @@ static void native_cord_before_scene(struct sway_output *output, const char *pee
 	} else if (step == 2) {
 		// Intentionally move the actual XDG transaction ahead of its wire.
 		// Only the retained XDG pixels and old wire may be seen in this frame.
-		if (committed != native_cord_ci.observed || !native_cord_hold_actor() ||
-				!native_cord_place(actor, output, next)) abort();
-		wlr_scene_node_set_enabled(&actor->view->scene_tree->node, false);
+		if (!native_cord_ci.seat_moved) return;
+		if (committed != native_cord_ci.observed || !native_cord_ci.old_actor ||
+				native_cord_pose(actor, output).y != next.y) abort();
 		sway_log(SWAY_INFO, "SD_CORD_ATOMIC_NATIVE held old pixels with native current y=%d",
 			native_cord_pose(actor, output).y);
 	} else if (step == 5) {
