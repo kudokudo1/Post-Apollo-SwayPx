@@ -10,6 +10,14 @@ on:
       - "tests/stage_director/assert_qt_cord_atomic_pixels.py"
       - "tests/stage_director/ci_real_layer_host.c"
       - "tests/stage_director/ci_xdg_popup_witness.c"
+      - "include/sway/stage_director_cord_move_wire.h"
+      - "sway/stage_director_cord_move_wire.c"
+      - "protocols/post-apollo-cord-move-v1.xml"
+      - "meson.build"
+      - "meson_options.txt"
+      - "protocols/meson.build"
+      - "sway/meson.build"
+      - "sway/server.c"
       - ".github/workflows/stage-director-cord-atomic-ci.yml"
 permissions:
   contents: read
@@ -79,3 +87,26 @@ jobs:
           bash "$RUNNER_TEMP/cord-udmabuf.sh" "$CORD_CI_SWAY"
           CORD_CI_REAL_NATIVE=1 bash "$RUNNER_TEMP/cord-udmabuf.sh" "$CORD_CI_SWAY"
           CORD_CI_REAL_NATIVE=1 CORD_CI_QT_FRAME_DIR="$RUNNER_TEMP/cord-qt-frames" bash "$RUNNER_TEMP/cord-udmabuf.sh" "$CORD_CI_SWAY"
+  private-wire-compile:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@v31
+        with:
+          extra_nix_config: |
+            max-jobs = 2
+            cores = 2
+      - name: Compile private wire against pinned Wayland and wlroots, no grant activated
+        shell: bash
+        run: |
+          set -euo pipefail
+          compositor="$(nix build --impure --no-link --print-out-paths --show-trace --expr '
+            let f = builtins.getFlake (toString ./.);
+            in (f.packages.x86_64-linux.swayfx-unwrapped-git.overrideAttrs (old: {
+              mesonFlags = (old.mesonFlags or []) ++ [ "-Dsd-cord-move-experiment=true" ];
+            }))
+          ' | tail -n 1)"
+          test -x "$compositor/bin/sway"
