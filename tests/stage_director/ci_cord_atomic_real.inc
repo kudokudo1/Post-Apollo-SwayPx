@@ -99,6 +99,8 @@ static bool native_cord_hold_actor(void) {
 		return false;
 	struct wlr_scene_tree *old = wlr_scene_tree_create(native_cord_ci.tree);
 	if (!old) return false;
+	/* Keep the retained actor below the wire, just like the original XDG. */
+	wlr_scene_node_place_below(&old->node, &native_cord_ci.mirrored->node);
 	struct native_cord_copy copy = {.tree=old};
 	wlr_scene_node_set_position(&old->node, x-parent_x, y-parent_y);
 	wlr_scene_node_for_each_buffer(&view->content_tree->node, native_cord_copy_buffer, &copy);
