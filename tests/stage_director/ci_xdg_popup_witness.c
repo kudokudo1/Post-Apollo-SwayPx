@@ -33,7 +33,7 @@ struct witness {
 	struct xdg_toplevel *parent_top;
 	struct xdg_popup *popup;
 	struct wl_buffer *parent_buffer, *popup_buffer;
-	bool parent_ready, popup_ready, popup_closed;
+	bool parent_ready, popup_ready, popup_closed, cord_actor;
 };
 static volatile sig_atomic_t stopping;
 static void stop_signal(int signal) {
@@ -109,10 +109,10 @@ static void parent_configured(void *data, struct xdg_surface *xdg,
 	struct witness *s = data;
 	xdg_surface_ack_configure(xdg, serial);
 	if (s->parent_ready) return;
-	s->parent_buffer = solid(s, 24, 24, 0xff000000);
+	s->parent_buffer = solid(s, s->cord_actor ? 50 : 24, 24, s->cord_actor ? 0xff3594fc : 0xff000000);
 	if (!s->parent_buffer) return;
 	wl_surface_attach(s->parent_surface, s->parent_buffer, 0, 0);
-	wl_surface_damage(s->parent_surface, 0, 0, 24, 24);
+	wl_surface_damage(s->parent_surface, 0, 0, s->cord_actor ? 50 : 24, 24);
 	wl_surface_commit(s->parent_surface);
 	s->parent_ready = true;
 }
@@ -242,7 +242,7 @@ static const struct wl_seat_listener seat_listener = {
 int main(int argc, char **argv) {
 	const char *runtime = getenv("XDG_RUNTIME_DIR");
 	const char *temp = getenv("RUNNER_TEMP");
-	if (argc != 2 || strcmp(argv[1], "emit") != 0 ||
+	if (argc != 2 || (strcmp(argv[1], "emit") != 0 && strcmp(argv[1], "cord") != 0) ||
 			!runtime || !temp || !*temp ||
 			strncmp(runtime, temp, strlen(temp)) ||
 			runtime[strlen(temp)] != '/' ||
@@ -253,7 +253,7 @@ int main(int argc, char **argv) {
 		return 2;
 	}
 	alarm(30);
-	struct witness s = {0};
+	struct witness s = {.cord_actor = strcmp(argv[1], "cord") == 0};
 	s.display = wl_display_connect(NULL);
 	if (!s.display) return 1;
 	struct wl_registry *registry = wl_display_get_registry(s.display);
@@ -269,10 +269,10 @@ int main(int argc, char **argv) {
 	s.parent_top = xdg_surface_get_toplevel(s.parent_xdg);
 	xdg_surface_add_listener(s.parent_xdg, &parent_listener, &s);
 	xdg_toplevel_add_listener(s.parent_top, &top_listener, &s);
-	xdg_toplevel_set_title(s.parent_top, "SD-CI-POPUP-WITNESS");
-	xdg_toplevel_set_app_id(s.parent_top, "sd-ci-popup-witness");
-	xdg_toplevel_set_min_size(s.parent_top, 24, 24);
-	xdg_toplevel_set_max_size(s.parent_top, 24, 24);
+	xdg_toplevel_set_title(s.parent_top, s.cord_actor ? "SD-CI-CORD-ACTOR" : "SD-CI-POPUP-WITNESS");
+	xdg_toplevel_set_app_id(s.parent_top, s.cord_actor ? "sd-ci-cord-actor" : "sd-ci-popup-witness");
+	xdg_toplevel_set_min_size(s.parent_top, s.cord_actor ? 50 : 24, 24);
+	xdg_toplevel_set_max_size(s.parent_top, s.cord_actor ? 50 : 24, 24);
 	wl_surface_commit(s.parent_surface);
 	for (int i = 0; i < 20 && !s.parent_ready; ++i) {
 		if (wl_display_roundtrip(s.display) < 0) return 1;
@@ -281,25 +281,27 @@ int main(int argc, char **argv) {
 	printf("SD_CI_NATIVE_XDG_POPUP_PARENT_READY pid=%ld native=1\n",
 		(long)getpid());
 	fflush(stdout);
-	struct xdg_positioner *positioner = xdg_wm_base_create_positioner(s.wm);
-	xdg_positioner_set_size(positioner, 160, 100);
-	xdg_positioner_set_anchor_rect(positioner, 0, 0, 24, 24);
-	xdg_positioner_set_anchor(positioner, XDG_POSITIONER_ANCHOR_TOP_LEFT);
-	xdg_positioner_set_gravity(positioner, XDG_POSITIONER_GRAVITY_BOTTOM_RIGHT);
-	s.popup_surface = wl_compositor_create_surface(s.compositor);
-	s.popup_xdg = xdg_wm_base_get_xdg_surface(s.wm, s.popup_surface);
-	s.popup = xdg_surface_get_popup(s.popup_xdg, s.parent_xdg, positioner);
-	xdg_positioner_destroy(positioner);
-	xdg_surface_add_listener(s.popup_xdg, &popup_surface_listener, &s);
-	xdg_popup_add_listener(s.popup, &popup_listener, &s);
-	wl_surface_commit(s.popup_surface);
-	/* Real xdg_popup request is flushed to the compositor before reporting. */
-	if (wl_display_flush(s.display) < 0) {
-		fputs("FAIL_XDG_POPUP_REQUEST_FLUSH\n", stderr); return 1;
+	if (!s.cord_actor) {
+		struct xdg_positioner *positioner = xdg_wm_base_create_positioner(s.wm);
+		xdg_positioner_set_size(positioner, 160, 100);
+		xdg_positioner_set_anchor_rect(positioner, 0, 0, 24, 24);
+		xdg_positioner_set_anchor(positioner, XDG_POSITIONER_ANCHOR_TOP_LEFT);
+		xdg_positioner_set_gravity(positioner, XDG_POSITIONER_GRAVITY_BOTTOM_RIGHT);
+		s.popup_surface = wl_compositor_create_surface(s.compositor);
+		s.popup_xdg = xdg_wm_base_get_xdg_surface(s.wm, s.popup_surface);
+		s.popup = xdg_surface_get_popup(s.popup_xdg, s.parent_xdg, positioner);
+		xdg_positioner_destroy(positioner);
+		xdg_surface_add_listener(s.popup_xdg, &popup_surface_listener, &s);
+		xdg_popup_add_listener(s.popup, &popup_listener, &s);
+		wl_surface_commit(s.popup_surface);
+		/* Real xdg_popup request is flushed to the compositor before reporting. */
+		if (wl_display_flush(s.display) < 0) {
+			fputs("FAIL_XDG_POPUP_REQUEST_FLUSH\n", stderr); return 1;
+		}
+		printf("SD_CI_NATIVE_XDG_POPUP_REQUEST_SENT native_protocol=1 pid=%ld\n",
+			(long)getpid());
+		fflush(stdout);
 	}
-	printf("SD_CI_NATIVE_XDG_POPUP_REQUEST_SENT native_protocol=1 pid=%ld\n",
-		(long)getpid());
-	fflush(stdout);
 	struct sigaction sa = {0};
 	sa.sa_handler = stop_signal;
 	sigemptyset(&sa.sa_mask);

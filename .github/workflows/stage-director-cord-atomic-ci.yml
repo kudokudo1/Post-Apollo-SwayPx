@@ -7,6 +7,8 @@ on:
       - "sway/stage_director_cord_move.c"
       - "tests/test_stage_director_cord_move.c"
       - "tests/stage_director/*cord_atomic*"
+      - "tests/stage_director/ci_real_layer_host.c"
+      - "tests/stage_director/ci_xdg_popup_witness.c"
       - ".github/workflows/stage-director-cord-atomic-ci.yml"
 permissions:
   contents: read
@@ -36,6 +38,12 @@ jobs:
           compositor="$(nix build .#swayfx-unwrapped-git --no-link --print-out-paths --show-trace | tail -n 1)"
           mesa="$(nix eval --raw --impure --expr 'let f = builtins.getFlake (toString ./.); in f.inputs.nixpkgs.legacyPackages.x86_64-linux.mesa.outPath')"
           grim="$(nix build --impure --expr '(builtins.getFlake (toString ./.)).inputs.nixpkgs.legacyPackages.x86_64-linux.grim' --no-link --print-out-paths | tail -n 1)"
+          xdg="$(nix build --impure --expr 'import ./tests/stage_director/ci_xdg_popup_witness.nix' --no-link --print-out-paths | tail -n 1)"
+          layer="$(nix build --impure --expr 'import ./tests/stage_director/ci_real_layer_host.nix' --no-link --print-out-paths | tail -n 1)"
+          test -x "$xdg/bin/sd-ci-xdg-popup-witness"
+          test -x "$layer/bin/sd-ci-real-layer-host"
+          echo "CORD_CI_XDG_CLIENT=$xdg/bin/sd-ci-xdg-popup-witness" >> "$GITHUB_ENV"
+          echo "CORD_CI_LAYER_CLIENT=$layer/bin/sd-ci-real-layer-host" >> "$GITHUB_ENV"
           test -x "$compositor/bin/sway"
           test -x "$grim/bin/grim"
           test -r "$mesa/share/glvnd/egl_vendor.d/50_mesa.json"
@@ -48,3 +56,4 @@ jobs:
           set -euo pipefail
           sed 's@tests/stage_director/headless_sway_smoke.sh@tests/stage_director/ci_headless_cord_atomic.sh@'             tests/stage_director/ci_udmabuf_smoke.sh > "$RUNNER_TEMP/cord-udmabuf.sh"
           bash "$RUNNER_TEMP/cord-udmabuf.sh" "$CORD_CI_SWAY"
+          CORD_CI_REAL_NATIVE=1 bash "$RUNNER_TEMP/cord-udmabuf.sh" "$CORD_CI_SWAY"

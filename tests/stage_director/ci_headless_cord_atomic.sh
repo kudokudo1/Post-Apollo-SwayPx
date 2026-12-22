@@ -11,11 +11,19 @@ export WLR_LIBINPUT_NO_DEVICES=1 WLR_RENDERER_FORCE_SOFTWARE=1 WLR_RENDERER_ALLO
 export __EGL_VENDOR_LIBRARY_FILENAMES="$mesa/share/glvnd/egl_vendor.d/50_mesa.json"
 export LIBGL_DRIVERS_PATH="$mesa/lib/dri" LD_LIBRARY_PATH="$mesa/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 export POST_APOLLO_CI_CORD_STEP="$runtime/step"
-unset DISPLAY WAYLAND_DISPLAY WAYLAND_SOCKET SWAYSOCK WLR_RENDERER WLR_RENDER_DRM_DEVICE
+unset DISPLAY WAYLAND_DISPLAY WAYLAND_SOCKET SWAYSOCK WLR_RENDERER WLR_RENDER_DRM_DEVICE POST_APOLLO_CI_CORD_PEERS
+actor_pid=; lead_pid=
+stamp=SD_CORD_ATOMIC_CI
+if [[ "${CORD_CI_REAL_NATIVE:-}" == 1 ]]; then
+  export POST_APOLLO_CI_CORD_PEERS="$runtime/peers"
+  stamp=SD_CORD_ATOMIC_NATIVE
+fi
 cat > "$runtime/config" <<'CONF'
 output * resolution 1920x1080
 default_border none
 default_floating_border none
+floating_minimum_size 1 x 1
+for_window [app_id="^sd-ci-cord-actor$"] floating enable, border none
 CONF
 printf '0\n' > "$runtime/step"
 "$sway" -d -c "$runtime/config" > "$runtime/sway.log" 2>&1 &
@@ -24,7 +32,10 @@ cleanup() {
   status=$?
   kill "$pid" 2>/dev/null || true
   wait "$pid" 2>/dev/null || true
-  if ((status)); then tail -n 150 "$runtime/sway.log"; fi
+  for client in "$actor_pid" "$lead_pid"; do
+    if [[ -n "$client" ]]; then kill "$client" 2>/dev/null || true; wait "$client" 2>/dev/null || true; fi
+  done
+  if ((status)); then tail -n 150 "$runtime/sway.log"; cat "$runtime"/{xdg,lead}.log 2>/dev/null || true; fi
 }
 trap cleanup EXIT
 for ((i=0;i<100;i++)); do
@@ -37,17 +48,36 @@ for ((i=0;i<100;i++)); do
   kill -0 "$pid"; sleep .05
 done
 [[ -n "${WAYLAND_DISPLAY:-}" ]]
+if [[ -n "${POST_APOLLO_CI_CORD_PEERS:-}" ]]; then
+  # Both actors wait to connect until the compositor knows the two exact
+  # runner pids. exec keeps those identities for the real Wayland peers.
+  bash -c 'while [[ ! -f "$POST_APOLLO_CI_CORD_PEERS" ]]; do sleep .01; done; exec "$@"' _     "${CORD_CI_XDG_CLIENT:?}" cord > "$runtime/xdg.log" 2>&1 &
+  actor_pid=$!
+  bash -c 'while [[ ! -f "$POST_APOLLO_CI_CORD_PEERS" ]]; do sleep .01; done; exec "$@"' _     "${CORD_CI_LAYER_CLIENT:?}" cord > "$runtime/lead.log" 2>&1 &
+  lead_pid=$!
+  printf '%s %s\n' "$actor_pid" "$lead_pid" > "$runtime/peers.new"
+  mv "$runtime/peers.new" "$runtime/peers"
+  for ((i=0;i<100;i++)); do
+    grep -q "$stamp step=0" "$runtime/sway.log" && break
+    kill -0 "$pid"; sleep .05
+  done
+  grep -q "$stamp step=0" "$runtime/sway.log"
+fi
 for step in 0 1 2 3 4; do
   printf '%s\n' "$step" > "$runtime/step.new"; mv "$runtime/step.new" "$runtime/step"
   expected=old; [[ "$step" == 3 ]] && expected=new
+  if [[ -n "${POST_APOLLO_CI_CORD_PEERS:-}" && "$step" -ge 3 ]]; then
+    printf '%s\n' "$((step-2))" > "$runtime/lead-step.new"
+    mv "$runtime/lead-step.new" "$runtime/sd-cord-layer-step"
+  fi
   got=none
   for ((i=0;i<75;i++)); do
     timeout 3 "$grim" -t ppm "$runtime/frame.ppm"
     got="$(python3 -B tests/stage_director/assert_cord_atomic_pixels.py "$runtime/frame.ppm")"
-    if grep -q "SD_CORD_ATOMIC_CI step=$step" "$runtime/sway.log" && [[ "$got" == "$expected" ]]; then
+    if grep -q "$stamp step=$step" "$runtime/sway.log" && [[ "$got" == "$expected" ]]; then
       break
     fi
   done
-  [[ "$got" == "$expected" ]] && grep -q "SD_CORD_ATOMIC_CI step=$step" "$runtime/sway.log"
+  [[ "$got" == "$expected" ]] && grep -q "$stamp step=$step" "$runtime/sway.log"
   echo "PASS sampled actual wlroots output pixels step=$step frame=$got"
 done
