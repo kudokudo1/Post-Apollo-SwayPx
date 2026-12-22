@@ -18,6 +18,18 @@ if [[ "${CORD_CI_REAL_NATIVE:-}" == 1 ]]; then
   export POST_APOLLO_CI_CORD_PEERS="$runtime/peers"
   stamp=SD_CORD_ATOMIC_NATIVE
 fi
+qt_probe=""
+unset POST_APOLLO_CI_QT_CORD_PIXELS
+if [[ -n "${CORD_CI_QT_FRAME_DIR:-}" ]]; then
+  [[ "${CORD_CI_REAL_NATIVE:-}" == 1 ]]
+  for file in cord-qt-0.argb cord-qt-1.argb cord-qt-2.argb; do
+    [[ "$(wc -c < "$CORD_CI_QT_FRAME_DIR/$file")" == 119168 ]]
+    cp -- "$CORD_CI_QT_FRAME_DIR/$file" "$runtime/$file"
+  done
+  qt_probe="$runtime/cord-qt-probes.json"
+  cp -- "$CORD_CI_QT_FRAME_DIR/cord-qt-probes.json" "$qt_probe"
+  export POST_APOLLO_CI_QT_CORD_PIXELS=1
+fi
 cat > "$runtime/config" <<'CONF'
 output * resolution 1920x1080
 default_border none
@@ -73,7 +85,11 @@ for step in 0 1 2 3 4; do
   got=none
   for ((i=0;i<75;i++)); do
     timeout 3 "$grim" -t ppm "$runtime/frame.ppm"
-    got="$(python3 -B tests/stage_director/assert_cord_atomic_pixels.py "$runtime/frame.ppm")"
+    if [[ -n "$qt_probe" ]]; then
+      got="$(python3 -B tests/stage_director/assert_qt_cord_atomic_pixels.py "$runtime/frame.ppm" "$qt_probe")"
+    else
+      got="$(python3 -B tests/stage_director/assert_cord_atomic_pixels.py "$runtime/frame.ppm")"
+    fi
     if grep -q "$stamp step=$step" "$runtime/sway.log" && [[ "$got" == "$expected" ]]; then
       break
     fi
