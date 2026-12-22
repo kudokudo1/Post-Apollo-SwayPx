@@ -28,6 +28,9 @@ jobs:
           ref: 9310476f857c40bc512c877cdf80fafb9ba6b08b
           path: cord-qt-source
           persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
       - name: Generate actual Qt cable buffers in disposable runner
         shell: bash
         run: |
