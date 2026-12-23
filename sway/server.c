@@ -64,6 +64,7 @@
 #include "sway/output.h"
 #include "sway/server.h"
 #include "sway/stage_director_weather_watch_protocol.h"
+#include "sway/stage_director_cord_move_wire.h"
 #include "sway/stage_director_company_vector_protocol.h"
 #include "sway/stage_director.h"
 #include "sway/input/cursor.h"
@@ -137,6 +138,11 @@ static bool is_privileged(const struct wl_global *global) {
 
 static bool filter_global(const struct wl_client *client,
 		const struct wl_global *global, void *data) {
+	// This private adapter is dormant unless its internal owning seat
+	// authorizes an exact actor/producer selection in an experiment build.
+	if (sd_cord_wire_is_global(global)) {
+		return sd_cord_wire_selected_client(client);
+	}
 	/*
 	 * The private WATCH global appears only after native pairing. Filter
 	 * discovery by the selected wl_client, then recheck independently in

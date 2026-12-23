@@ -29,6 +29,10 @@ add_project_arguments(
 	language: 'c',
 )
 
+if get_option('sd-cord-move-experiment')
+	add_project_arguments('-DSD_STAGE_DIRECTOR_CORD_MOVE_EXPERIMENT=1', language: 'c')
+endif
+
 if get_option('sd-ci-news-scene-probe')
 	add_project_arguments('-DSD_STAGE_DIRECTOR_CI_SCENE_PROBE=1', language: 'c')
 endif

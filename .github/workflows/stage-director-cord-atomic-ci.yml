@@ -1,0 +1,112 @@
+name: SwayPX Stage Director Two-Drawable Cord Receipt (CI only)
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - "include/sway/stage_director_cord_move.h"
+      - "sway/stage_director_cord_move.c"
+      - "tests/test_stage_director_cord_move.c"
+      - "tests/stage_director/*cord_atomic*"
+      - "tests/stage_director/assert_qt_cord_atomic_pixels.py"
+      - "tests/stage_director/ci_real_layer_host.c"
+      - "tests/stage_director/ci_xdg_popup_witness.c"
+      - "include/sway/stage_director_cord_move_wire.h"
+      - "sway/stage_director_cord_move_wire.c"
+      - "protocols/post-apollo-cord-move-v1.xml"
+      - "meson.build"
+      - "meson_options.txt"
+      - "protocols/meson.build"
+      - "sway/meson.build"
+      - "sway/server.c"
+      - ".github/workflows/stage-director-cord-atomic-ci.yml"
+permissions:
+  contents: read
+jobs:
+  prepared-scene:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Checkout exact Post Apollo Qt cord fixture source
+        uses: actions/checkout@v4
+        with:
+          repository: kudokudo1/The-Post-Apollo-Project
+          ref: 9310476f857c40bc512c877cdf80fafb9ba6b08b
+          path: cord-qt-source
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Generate actual Qt cable buffers in disposable runner
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libegl1 libgl1 libxkbcommon0 libfontconfig1 libdbus-1-3
+          python3 -m venv "$RUNNER_TEMP/cord-qt-venv"
+          "$RUNNER_TEMP/cord-qt-venv/bin/python" -m pip install PySide6==6.8.3
+          mkdir -p "$RUNNER_TEMP/cord-qt-frames"
+          QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software "$RUNNER_TEMP/cord-qt-venv/bin/python" cord-qt-source/tests/media/render_native_cord_qt_buffers.py "$RUNNER_TEMP/cord-qt-frames"
+      - name: Compile isolated state gate without Wayland dependency
+        run: |
+          set -euo pipefail
+          cc -std=c11 -Wall -Wextra -Werror -pedantic -fsanitize=undefined -Iinclude               sway/stage_director_cord_move.c tests/test_stage_director_cord_move.c               -o "$RUNNER_TEMP/sd-cord-unit"
+          "$RUNNER_TEMP/sd-cord-unit"
+      - uses: cachix/install-nix-action@v31
+        with:
+          extra_nix_config: |
+            max-jobs = 2
+            cores = 2
+      - name: Build disposable overlaid compositor and pinned capture tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -B tests/stage_director/ci_inject_cord_atomic.py
+          compositor="$(nix build .#swayfx-unwrapped-git --no-link --print-out-paths --show-trace | tail -n 1)"
+          mesa="$(nix eval --raw --impure --expr 'let f = builtins.getFlake (toString ./.); in f.inputs.nixpkgs.legacyPackages.x86_64-linux.mesa.outPath')"
+          grim="$(nix build --impure --expr '(builtins.getFlake (toString ./.)).inputs.nixpkgs.legacyPackages.x86_64-linux.grim' --no-link --print-out-paths | tail -n 1)"
+          xdg="$(nix build --impure --expr 'import ./tests/stage_director/ci_xdg_popup_witness.nix' --no-link --print-out-paths | tail -n 1)"
+          layer="$(nix build --impure --expr 'import ./tests/stage_director/ci_real_layer_host.nix' --no-link --print-out-paths | tail -n 1)"
+          test -x "$xdg/bin/sd-ci-xdg-popup-witness"
+          test -x "$layer/bin/sd-ci-real-layer-host"
+          echo "CORD_CI_XDG_CLIENT=$xdg/bin/sd-ci-xdg-popup-witness" >> "$GITHUB_ENV"
+          echo "CORD_CI_LAYER_CLIENT=$layer/bin/sd-ci-real-layer-host" >> "$GITHUB_ENV"
+          test -x "$compositor/bin/sway"
+          test -x "$grim/bin/grim"
+          test -r "$mesa/share/glvnd/egl_vendor.d/50_mesa.json"
+          echo "CORD_CI_SWAY=$compositor/bin/sway" >> "$GITHUB_ENV"
+          echo "STAGE_DIRECTOR_TEST_GRIM=$grim/bin/grim" >> "$GITHUB_ENV"
+          echo "STAGE_DIRECTOR_MESA_DIR=$mesa" >> "$GITHUB_ENV"
+      - name: Use existing CI-only GPU buffer permission fence and take real screenshots
+        shell: bash
+        run: |
+          set -euo pipefail
+          sed 's@tests/stage_director/headless_sway_smoke.sh@tests/stage_director/ci_headless_cord_atomic.sh@'             tests/stage_director/ci_udmabuf_smoke.sh > "$RUNNER_TEMP/cord-udmabuf.sh"
+          bash "$RUNNER_TEMP/cord-udmabuf.sh" "$CORD_CI_SWAY"
+          CORD_CI_REAL_NATIVE=1 bash "$RUNNER_TEMP/cord-udmabuf.sh" "$CORD_CI_SWAY"
+          CORD_CI_REAL_NATIVE=1 CORD_CI_QT_FRAME_DIR="$RUNNER_TEMP/cord-qt-frames" bash "$RUNNER_TEMP/cord-udmabuf.sh" "$CORD_CI_SWAY"
+  private-wire-compile:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@v31
+        with:
+          extra_nix_config: |
+            max-jobs = 2
+            cores = 2
+      - name: Compile private wire against pinned Wayland and wlroots, no grant activated
+        shell: bash
+        run: |
+          set -euo pipefail
+          compositor="$(nix build --impure --no-link --print-out-paths --show-trace --expr '
+            let f = builtins.getFlake (toString ./.);
+            in (f.packages.x86_64-linux.swayfx-unwrapped-git.overrideAttrs (old: {
+              mesonFlags = (old.mesonFlags or []) ++ [ "-Dsd-cord-move-experiment=true" ];
+            }))
+          ' | tail -n 1)"
+          test -x "$compositor/bin/sway"

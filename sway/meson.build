@@ -39,6 +39,8 @@ sway_sources = files(
 	'stage_director_news_pairing.c',
 	'stage_director_company_pairing.c',
 	'stage_director_weather_watch_protocol.c',
+	'stage_director_cord_move.c',
+	'stage_director_cord_move_wire.c',
 	'stage_director_news_shadow.c',
 	'stage_director_process_evidence.c',
 	'stage_director_process_linux.c',

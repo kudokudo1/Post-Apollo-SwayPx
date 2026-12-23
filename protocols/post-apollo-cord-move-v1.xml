@@ -1,0 +1,62 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<protocol name="post_apollo_cord_move_v1">
+  <interface name="post_apollo_cord_move_manager_v1" version="1">
+    <description summary="private Stage Director cord cohort">
+      This opt-in global is offered only to the explicitly selected native
+      client. It conveys no window discovery, arbitrary move or audio authority.
+    </description>
+    <request name="create">
+      <arg name="id" type="new_id" interface="post_apollo_cord_move_v1"/>
+      <arg name="actor" type="object" interface="wl_surface"/>
+      <arg name="staging" type="object" interface="wl_surface"/>
+    </request>
+    <request name="destroy" type="destructor"/>
+  </interface>
+  <interface name="post_apollo_cord_move_v1" version="1">
+    <description summary="one exact actor and staged cable frame">
+      Coordinates are output-local logical pixels. Width and height describe
+      the moved actor, not the full-output staging buffer. One session
+      defines one actor, producer, output and generation. A new proposal
+      supersedes any previous uninstalled proposal. No request moves a view
+      directly. Clients hold a submitted buffer immutable until wl_buffer.release.
+    </description>
+    <enum name="failure">
+      <entry name="denied" value="0"/>
+      <entry name="stale" value="1"/>
+      <entry name="invalid_buffer" value="2"/>
+      <entry name="revoked" value="3"/>
+    </enum>
+    <request name="stage">
+      <arg name="serial_hi" type="uint"/>
+      <arg name="serial_lo" type="uint"/>
+      <arg name="buffer" type="object" interface="wl_buffer"/>
+    </request>
+    <request name="destroy" type="destructor"/>
+    <event name="ready">
+      <arg name="generation_hi" type="uint"/>
+      <arg name="generation_lo" type="uint"/>
+      <arg name="buffer_width" type="uint"/>
+      <arg name="buffer_height" type="uint"/>
+    </event>
+    <event name="proposal">
+      <arg name="serial_hi" type="uint"/>
+      <arg name="serial_lo" type="uint"/>
+      <arg name="from_x" type="int"/>
+      <arg name="from_y" type="int"/>
+      <arg name="to_x" type="int"/>
+      <arg name="to_y" type="int"/>
+      <arg name="width" type="int"/>
+      <arg name="height" type="int"/>
+    </event>
+    <event name="failed">
+      <arg name="serial_hi" type="uint"/>
+      <arg name="serial_lo" type="uint"/>
+      <arg name="reason" type="uint" enum="failure"/>
+    </event>
+    <event name="installed">
+      <description summary="the scene accepted both changes, not a presentation receipt"/>
+      <arg name="serial_hi" type="uint"/>
+      <arg name="serial_lo" type="uint"/>
+    </event>
+  </interface>
+</protocol>

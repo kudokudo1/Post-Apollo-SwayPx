@@ -23,3 +23,5 @@ option('sd-autoscroll-pairing-read', type: 'boolean', value: false, description:
 option('sd-projector-launch-custody', type: 'boolean', value: false, description: 'Build the uncalled Projector-only private launch custody primitive')
 
 option('sd-company-local-intent-receipt', type: 'boolean', value: false, description: 'Test build only: bind selected Company launch intent to physical seat receipt; no scene or input authority')
+
+option('sd-cord-move-experiment', type: 'boolean', value: false, description: 'Private fixed-size Stage Director cord experiment; no grant issuer')
