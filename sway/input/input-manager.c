@@ -11,6 +11,10 @@
 #include "sway/config.h"
 #include "sway/input/cursor.h"
 #include "sway/input/input-manager.h"
+#ifdef SD_AUTOSCROLL_TEST_SESSION
+#include "sway/input/post_apollo_autoscroll_os_runtime.h"
+#include "sway/input/cursor.h"
+#endif
 #include "sway/input/keyboard.h"
 #include "sway/input/libinput.h"
 #include "sway/input/seat.h"
@@ -239,6 +243,15 @@ static void handle_device_destroy(struct wl_listener *listener, void *data) {
 
 	/* Real compositor teardown: revoke before any seat detaches the input.
 	 * A future active consumer must compare this live epoch on every tick. */
+#ifdef SD_AUTOSCROLL_TEST_SESSION
+	uint64_t detached=input_manager_autoscroll_pointer_lifetime_epoch(input_device);
+	if (detached && pa_os_test_enabled()) {
+		struct sway_seat *s=NULL;
+		wl_list_for_each(s,&server.input->seats,link) {
+			if (s->cursor) pa_os_runtime_retire_device(s->cursor->os_autoscroll,detached);
+		}
+	}
+#endif
 	pa_autoscroll_lifetime_revoke(&input_device->autoscroll_lifetime);
 
 	struct sway_seat *seat = NULL;

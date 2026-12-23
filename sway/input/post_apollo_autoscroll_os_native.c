@@ -131,3 +131,19 @@ bool pa_os_native_observe(struct pa_os_native_slot *slot,
     v->read_ms=monotonic_ms();
     return true;
 }
+
+#ifdef SD_AUTOSCROLL_TEST_SESSION
+bool pa_os_test_pointer_source(struct wlr_input_device *d) {
+    if (!d || d->type!=WLR_INPUT_DEVICE_POINTER || !wlr_input_device_is_libinput(d))
+        return false;
+    struct libinput_device *h=wlr_libinput_get_device_handle(d);
+    if (!h) return false;
+    struct udev_device *u=libinput_device_get_udev_device(h);
+    if (!u) return false;
+    bool source=pa_autoscroll_kernel_tree_candidate(
+        udev_device_get_syspath(u),udev_device_get_devnode(u));
+    udev_device_unref(u);
+    const struct pa_autoscroll_origin_facts facts=pa_autoscroll_source_probe(d);
+    return source && facts.native_scroll_method_known && !facts.native_scroll_on_button_down;
+}
+#endif

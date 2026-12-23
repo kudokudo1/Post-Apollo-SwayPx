@@ -11,6 +11,9 @@
 #include "sway/commands.h"
 #include "sway/input/input-manager.h"
 #include "sway/input/keyboard.h"
+#ifdef SD_AUTOSCROLL_TEST_SESSION
+#include "sway/input/post_apollo_autoscroll_os_runtime.h"
+#endif
 #include "sway/input/seat.h"
 #include "sway/input/cursor.h"
 #include "sway/stage_director_news_pairing.h"
@@ -622,6 +625,9 @@ static void handle_key_event(struct sway_keyboard *keyboard,
 static void handle_keyboard_key(struct wl_listener *listener, void *data) {
 	struct sway_keyboard *keyboard =
 		wl_container_of(listener, keyboard, keyboard_key);
+#ifdef SD_AUTOSCROLL_TEST_SESSION
+	pa_os_test_key(keyboard,data);
+#endif
 	handle_key_event(keyboard, data);
 }
 
@@ -1161,6 +1167,9 @@ void sway_keyboard_configure(struct sway_keyboard *keyboard) {
 }
 
 void sway_keyboard_destroy(struct sway_keyboard *keyboard) {
+#ifdef SD_AUTOSCROLL_TEST_SESSION
+	pa_os_test_retire_key(keyboard);
+#endif
 	if (!keyboard) {
 		return;
 	}

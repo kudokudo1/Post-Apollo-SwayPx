@@ -335,7 +335,7 @@ static void handle_pointer_motion_relative(
 	cursor_handle_activity_from_device(cursor, &e->pointer->base);
 #ifdef SD_AUTOSCROLL_OS_LIFECYCLE
 	/* The opt-in lifecycle has no managed authority or source promotion. */
-	(void)pa_os_runtime_motion(cursor->os_autoscroll, cursor, e);
+	if (pa_os_runtime_motion(cursor->os_autoscroll, cursor, e)) return;
 #endif
 	/* Default OFF: no input consumed. Preserve native compositor pairing. */
 	if (pa_autoscroll_runtime_motion(cursor->autoscroll,
@@ -352,6 +352,9 @@ static void handle_pointer_motion_absolute(
 	struct sway_cursor *cursor =
 		wl_container_of(listener, cursor, motion_absolute);
 	struct wlr_pointer_motion_absolute_event *event = data;
+#ifdef SD_AUTOSCROLL_TEST_SESSION
+	pa_os_runtime_cancel(cursor->os_autoscroll);
+#endif
 	cursor_handle_activity_from_device(cursor, &event->pointer->base);
 
 	double lx, ly;
@@ -403,7 +406,7 @@ static void handle_pointer_button(struct wl_listener *listener, void *data) {
 		server.session_lock.lock != NULL, event->button, event->state,
 		cursor->cursor->x, cursor->cursor->y);
 #ifdef SD_AUTOSCROLL_OS_LIFECYCLE
-	pa_os_runtime_observe_middle(cursor, event, weather_paired || company_paired);
+	if (pa_os_runtime_observe_middle(cursor, event, weather_paired || company_paired)) return;
 #endif
 	if (weather_paired || company_paired) {
 		return;
@@ -434,6 +437,9 @@ void dispatch_cursor_axis(struct sway_cursor *cursor,
 static void handle_pointer_axis(struct wl_listener *listener, void *data) {
 	struct sway_cursor *cursor = wl_container_of(listener, cursor, axis);
 	struct wlr_pointer_axis_event *event = data;
+#ifdef SD_AUTOSCROLL_TEST_SESSION
+	pa_os_runtime_cancel(cursor->os_autoscroll);
+#endif
 	cursor_handle_activity_from_device(cursor, &event->pointer->base);
 	dispatch_cursor_axis(cursor, event);
 }
