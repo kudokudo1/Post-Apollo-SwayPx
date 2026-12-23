@@ -297,6 +297,10 @@ sway_sources = files(
 )
 
 
+if get_option('sd-projector-launch-custody')
+	sway_sources += 'projector_launch_custody.c'
+endif
+
 if get_option('sd-ci-news-scene-probe')
 	sway_sources += 'stage_director_ci_scene_probe.c'
 endif
