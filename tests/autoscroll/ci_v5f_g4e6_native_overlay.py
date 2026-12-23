@@ -43,9 +43,12 @@ def main():
     s=(copy/cursor).read_text()
     s=g3o.patch(s,'bool pa_g4e6_middle(struct sway_cursor *, struct wlr_pointer_button_event *);\n',
         'bool pa_g4e6_motion(struct sway_cursor *, struct wlr_pointer_motion_event *);\n')
-    s=g3o.patch(s,'\tcursor_handle_activity_from_device(cursor, &e->pointer->base);\n'
-        '\t/* Default OFF: no input consumed. Preserve native compositor pairing. */\n',
-        '\tif (pa_g4e6_motion(cursor,e)) return;\n')
+    # The optional shipping block can sit anywhere above the legacy
+    # motion adapter. Match the unique adapter call, not line adjacency.
+    s=g3m.one(s,'\tif (pa_autoscroll_runtime_motion(cursor->autoscroll,',
+        '\tif (pa_g4e6_motion(cursor,e)) return;\n'
+        '\tif (pa_autoscroll_runtime_motion(cursor->autoscroll,',
+        "G4E6 legacy motion adapter")
     (copy/cursor).write_text(s)
     s=(copy/seat).read_text()
     s=g3o.patch(s,'static void seat_device_destroy(struct sway_seat_device *seat_device) {\n',
@@ -68,11 +71,12 @@ def main():
         '    if (o.event.source!=PA_OS_KEY_UNKNOWN || !o.known_synthetic) {\n'
         '        sway_log(SWAY_ERROR,"PA_G4E6_FAILED native_key_grant");return;\n    }\n'
         '    if (o.event.key==PA_OS_KEY_SCROLL_LOCK) o.event.source=PA_OS_KEY_MANAGED; /* CI ONLY */\n')
-    s=g3o.patch(s,'    struct pa_os_ingress_clearance g={0};\n    (void)scene_clear(r,&o.scene,&g);\n',
+    s=g3m.one(s,'    bool consumed=pa_os_ingress_middle(',
         '    if (!o.event.known_synthetic || o.event.coherent_kernel_tree) {\n'
         '        sway_log(SWAY_ERROR,"PA_G4E6_FAILED native_pointer_grant");return false;\n    }\n'
         '    o.event.known_synthetic=false;o.event.coherent_kernel_tree=true;\n'
-        '    o.event.scroll_method_known=true;o.event.native_button_scroll=false; /* CI ONLY */\n')
+        '    o.event.scroll_method_known=true;o.event.native_button_scroll=false; /* CI ONLY */\n'
+        '    bool consumed=pa_os_ingress_middle(', "G4E6 native middle ingress")
     s=g3m.one(s,'        !o->source_candidate || !o->layout_matches ||',
         '        !o->layout_matches ||',"G4E6 fixture scene source")
     s=g3o.patch(s,'    if (!scene_clear(r,&o->scene,&g)) return false;\n',
