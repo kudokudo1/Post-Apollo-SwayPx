@@ -265,6 +265,10 @@ enum wlr_edges find_resize_edge(struct sway_container *cont,
 		struct wlr_surface *surface, struct sway_cursor *cursor);
 
 void seatop_begin_default(struct sway_seat *seat);
+#ifdef SD_AUTOSCROLL_OS_LIFECYCLE
+/* Identity of the actual compositor seat operation, not a Wayland guess. */
+bool seatop_is_default_for_autoscroll(const struct sway_seat *seat);
+#endif
 
 void seatop_begin_down(struct sway_seat *seat, struct sway_container *con,
 		double sx, double sy);

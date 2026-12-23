@@ -1149,6 +1149,12 @@ static const struct sway_seatop_impl seatop_impl = {
 	.allow_set_cursor = true,
 };
 
+#ifdef SD_AUTOSCROLL_OS_LIFECYCLE
+bool seatop_is_default_for_autoscroll(const struct sway_seat *seat) {
+	return seat && seat->seatop_impl == &seatop_impl && seat->seatop_data;
+}
+#endif
+
 void seatop_begin_default(struct sway_seat *seat) {
 	seatop_end(seat);
 

@@ -16,6 +16,9 @@
 #include "sway/desktop/transaction.h"
 #include "sway/input/cursor.h"
 #include "sway/input/input-manager.h"
+#ifdef SD_AUTOSCROLL_OS_LIFECYCLE
+#include "sway/input/post_apollo_autoscroll_os_runtime.h"
+#endif
 #include "sway/output.h"
 #include "sway/server.h"
 #include "sway/tree/container.h"
@@ -1238,6 +1241,9 @@ static void arrange_root(struct sway_root *root) {
  * Apply a transaction to the "current" state of the tree.
  */
 static void transaction_apply(struct sway_transaction *transaction) {
+#ifdef SD_AUTOSCROLL_OS_LIFECYCLE
+	pa_os_native_transition_scene();
+#endif
 	sway_log(SWAY_DEBUG, "Applying transaction %p", transaction);
 	if (debug.txn_timings) {
 		struct timespec now;
@@ -1408,6 +1414,9 @@ static void transaction_commit_pending(void) {
 	struct sway_transaction *transaction = server.pending_transaction;
 	server.pending_transaction = NULL;
 	server.queued_transaction = transaction;
+#ifdef SD_AUTOSCROLL_OS_LIFECYCLE
+	pa_os_native_transition_scene();
+#endif
 	transaction_commit(transaction);
 	transaction_progress();
 }
@@ -1478,6 +1487,9 @@ static void _transaction_commit_dirty(bool server_request) {
 		}
 	}
 
+#ifdef SD_AUTOSCROLL_OS_LIFECYCLE
+	pa_os_native_transition_scene();
+#endif
 	for (int i = 0; i < server.dirty_nodes->length; ++i) {
 		struct sway_node *node = server.dirty_nodes->items[i];
 		transaction_add_node(server.pending_transaction, node, server_request);
