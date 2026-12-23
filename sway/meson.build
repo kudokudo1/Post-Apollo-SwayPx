@@ -359,6 +359,10 @@ endif
 
 # Compile the actual Company scene setters only in a separate disposable
 # CI derivation. Production never carries this preprocessor activation.
+if get_option('sd-company-local-intent-receipt')
+	company_scene_ci_args += '-DSD_COMPANY_LOCAL_INTENT_RECEIPT=1'
+endif
+
 if get_option('sd-ci-company-scene-actuation')
 	company_scene_ci_args += '-DSD_STAGE_DIRECTOR_CI_COMPANY_SCENE_ACTUATION=1'
 endif
