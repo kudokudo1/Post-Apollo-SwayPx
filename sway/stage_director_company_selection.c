@@ -161,7 +161,9 @@ bool stage_director_company_pairing_select_at(
 			probe_paired_native_host, NULL) ||
 			!stage_director_company_vector_protocol_attach_birth_probe(
 				role->resource, root->resource,
-				probe_paired_birth_host, NULL)) {
+				probe_paired_birth_host, NULL) ||
+			!stage_director_company_vector_protocol_note_physical_choice(
+				seat->wlr_seat)) {
 		stage_director_company_pairing_clear_host();
 		return false;
 	}

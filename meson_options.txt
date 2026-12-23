@@ -21,3 +21,5 @@ option('sd-autoscroll-os-lifecycle', type: 'boolean', value: false, description:
 option('sd-autoscroll-pairing-read', type: 'boolean', value: false, description: 'Build read-only native pairing snapshots; no caller or input activation')
 
 option('sd-projector-launch-custody', type: 'boolean', value: false, description: 'Build the uncalled Projector-only private launch custody primitive')
+
+option('sd-company-local-intent-receipt', type: 'boolean', value: false, description: 'Test build only: bind selected Company launch intent to physical seat receipt; no scene or input authority')

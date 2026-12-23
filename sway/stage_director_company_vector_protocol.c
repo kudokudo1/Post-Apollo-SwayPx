@@ -9,6 +9,12 @@
 #include "sway/stage_director_company_digest.h"
 #include <stdint.h>
 #include <stdlib.h>
+#include <string.h>
+#ifdef SD_COMPANY_LOCAL_INTENT_RECEIPT
+#include <wlr/types/wlr_seat.h>
+#include "sway/server.h"
+#include "sway/stage_director_company_local_receipt.h"
+#endif
 #include <wayland-server-core.h>
 #include "sway/stage_director_company_vector_protocol.h"
 #include "sway/stage_director_company_wire_policy.h"
@@ -47,6 +53,7 @@ struct company_binding {
 	struct stage_director_company_viewport_state viewport;
 	uint64_t intent_sequence;
 	uint64_t intent_boot_ticks;
+	uint64_t observed_physical_choice; /* provenance only, never authority */
 	uint32_t mode;
 };
 
@@ -168,6 +175,56 @@ bool stage_director_company_vector_protocol_viewport_snapshot(
 /* The QML map rectangles below are only candidates. Native scene and seat
  * operations remain prohibited until a separately authenticated production
  * lease admits the exact compositor-observed XDG actor and selected host. */
+#ifdef SD_COMPANY_LOCAL_INTENT_RECEIPT
+static struct sd_company_local_receipt local_receipt;
+static struct wl_listener chosen_seat_destroy;
+static bool chosen_seat_watched;
+
+static bool local_receipt_enabled(void) {
+	const char *flag = getenv("POST_APOLLO_COMPANY_LOCAL_INTENT_RECEIPT");
+	return flag && strcmp(flag, "1") == 0;
+}
+static uint64_t local_receipt_now(void) {
+	struct timespec t = {0};
+	if (clock_gettime(CLOCK_BOOTTIME, &t) || t.tv_sec < 0 || t.tv_nsec < 0 ||
+			t.tv_nsec >= 1000000000L ||
+			(uint64_t)t.tv_sec > (UINT64_MAX - 999) / 1000) return 0;
+	return (uint64_t)t.tv_sec * 1000 + (uint64_t)t.tv_nsec / 1000000;
+}
+static void clear_local_receipt(void) {
+	sd_company_local_receipt_clear(&local_receipt);
+	if (chosen_seat_watched) {
+		wl_list_remove(&chosen_seat_destroy.link);
+		chosen_seat_watched = false;
+	}
+}
+static void on_chosen_seat_destroy(struct wl_listener *listener, void *data) {
+	(void)listener;
+	(void)data;
+	stage_director_company_vector_protocol_revoke();
+}
+#endif
+
+bool stage_director_company_vector_protocol_note_physical_choice(
+		struct wlr_seat *seat) {
+#ifdef SD_COMPANY_LOCAL_INTENT_RECEIPT
+	if (!local_receipt_enabled()) return true;
+	struct stage_director_rect host = {0};
+	uint64_t revision = 0;
+	if (!seat || !native_role || !native_host_surface || !selection_epoch ||
+			!fresh_native_host(&host, &revision) ||
+			!sd_company_local_receipt_issue(&local_receipt, (uintptr_t)seat,
+				(uintptr_t)native_role, (uintptr_t)native_host_surface,
+				selection_epoch, revision, local_receipt_now())) return false;
+	chosen_seat_destroy.notify = on_chosen_seat_destroy;
+	wl_signal_add(&seat->events.destroy, &chosen_seat_destroy);
+	chosen_seat_watched = true;
+#else
+	(void)seat;
+#endif
+	return true;
+}
+
 static void handle_launch_intent(struct wl_client *client,
 		struct wl_resource *resource, uint32_t mode) {
 	struct stage_director_rect host = {0};
@@ -194,6 +251,20 @@ static void handle_launch_intent(struct wl_client *client,
 			revision);
 		return;
 	}
+#ifdef SD_COMPANY_LOCAL_INTENT_RECEIPT
+	if (local_receipt_enabled()) {
+		if (server.session_lock.lock) clear_local_receipt();
+		b->observed_physical_choice = sd_company_local_receipt_take(
+			&local_receipt, (uintptr_t)native_role,
+			(uintptr_t)native_host_surface, selection_epoch, revision,
+			local_receipt_now());
+		if (!b->observed_physical_choice) {
+			send_status(resource, POST_APOLLO_COMPANY_VECTOR_V1_STATUS_DENIED,
+				revision);
+			return;
+		}
+	}
+#endif
 	b->intent_boot_ticks = now;
 	b->intent_sequence = ++last_intent_sequence;
 	b->mode = mode;
@@ -486,6 +557,9 @@ stage_director_company_vector_protocol_digest_evidence(
 }
 
 void stage_director_company_vector_protocol_revoke(void) {
+#ifdef SD_COMPANY_LOCAL_INTENT_RECEIPT
+    clear_local_receipt();
+#endif
 	/* Wipe the last admitted geometry before releasing native host refs.
 	 * Already-read snapshots are not leases: consumers must re-query. */
 	if (bound_resource) {
