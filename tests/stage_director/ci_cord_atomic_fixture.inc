@@ -4,7 +4,6 @@
 #include <wlr/interfaces/wlr_buffer.h>
 #include <wlr/types/wlr_buffer.h>
 #include "sway/stage_director_cord_move.h"
-#include "../stage_director_cord_move.c"
 
 struct cord_ci_buffer {
 	struct wlr_buffer base;
