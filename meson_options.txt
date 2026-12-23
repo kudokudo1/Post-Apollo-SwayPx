@@ -19,3 +19,5 @@ option('sd-ci-projector-grouped-arrange', type: 'boolean', value: false, descrip
 option('sd-autoscroll-test-session', type: 'boolean', value: false, description: 'Build explicit environment-opted native Autoscroll test route')
 option('sd-autoscroll-os-lifecycle', type: 'boolean', value: false, description: 'Exercise the native Autoscroll lifecycle with managed mode still unavailable')
 option('sd-autoscroll-pairing-read', type: 'boolean', value: false, description: 'Build read-only native pairing snapshots; no caller or input activation')
+
+option('sd-projector-launch-custody', type: 'boolean', value: false, description: 'Build the uncalled Projector-only private launch custody primitive')
