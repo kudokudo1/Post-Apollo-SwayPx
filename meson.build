@@ -48,6 +48,10 @@ if get_option('sd-ci-projector-grouped-arrange')
 		'-Wl,--export-dynamic-symbol=sway_ci_projector_seat_step', language: 'c')
 endif
 
+if get_option('sd-autoscroll-pairing-read')
+	add_project_arguments('-DSD_AUTOSCROLL_PAIRING_READ=1', language: 'c')
+endif
+
 cc = meson.get_compiler('c')
 
 is_freebsd = host_machine.system().startswith('freebsd')

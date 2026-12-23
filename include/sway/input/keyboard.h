@@ -69,6 +69,9 @@ struct sway_keyboard {
 
 	struct wl_event_source *key_repeat_source;
 	struct sway_binding *repeat_binding;
+#ifdef SD_AUTOSCROLL_TEST_SESSION
+	struct pa_os_key_binding *autoscroll_test_binding;
+#endif
 };
 
 struct sway_keyboard_group {

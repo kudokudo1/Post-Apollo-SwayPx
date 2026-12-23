@@ -1,0 +1,31 @@
+name: Autoscroll shared input refusal
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/autoscroll-shared-priority.yml'
+      - 'sway/input/post_apollo_autoscroll*.c'
+      - 'include/sway/input/post_apollo_autoscroll*.h'
+      - 'tests/post_apollo_autoscroll_os_priority_test.c'
+      - 'sway/input/cursor.c'
+      - 'sway/input/autoscroll_lifecycle/meson.build'
+      - 'sway/meson.build'
+      - 'meson_options.txt'
+permissions:
+  contents: read
+jobs:
+  non-actuating-owner-test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Preserve hard-off source and verify owner arbitration
+        run: |
+          grep -Fq '#define PA_AUTOSCROLL_LIVE_ACTIVATION 0' sway/input/post_apollo_autoscroll_runtime.c
+          grep -Fq "option('sd-autoscroll-os-lifecycle', type: 'boolean', value: false" meson_options.txt
+          grep -Fq 'pa_os_runtime_init(r,c->seat,&r->owned_layout,NULL)' sway/input/post_apollo_autoscroll_os_runtime.c
+          cc -std=c11 -Wall -Wextra -Werror -pedantic -Iinclude \
+            sway/input/post_apollo_autoscroll.c sway/input/post_apollo_autoscroll_os_controller.c \
+            sway/input/post_apollo_autoscroll_os_session.c sway/input/post_apollo_autoscroll_os_controls.c \
+            sway/input/post_apollo_autoscroll_os_priority.c tests/post_apollo_autoscroll_os_priority_test.c \
+            -lm -o "$RUNNER_TEMP/autoscroll-shared-refusal"
+          "$RUNNER_TEMP/autoscroll-shared-refusal"

@@ -1,0 +1,34 @@
+name: Company private candidate custody
+on:
+  pull_request:
+    paths:
+      - 'include/sway/stage_director_company_pre_admission.h'
+      - 'sway/stage_director_company_pre_admission.c'
+      - 'sway/stage_director_company_actor_pair.c'
+      - 'sway/stage_director_company_birth_pidfd.c'
+      - 'tests/stage_director/test_company_pre_admission.c'
+      - '.github/workflows/stage-director-company-pre-admission.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  private-wayland-and-pidfd:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: sudo apt-get update && sudo apt-get install -y libwayland-dev
+      - name: Exercise real private Wayland objects and pidfd lifecycle; no scene authority
+        run: |
+          set -euo pipefail
+          cc -std=c11 -Wall -Wextra -Werror -Iinclude \
+            tests/stage_director/test_company_pre_admission.c \
+            sway/stage_director_company_pre_admission.c \
+            sway/stage_director_company_actor_pair.c \
+            sway/stage_director_company_birth_pidfd.c \
+            sway/stage_director_process_evidence.c sway/stage_director_process_linux.c \
+            sway/stage_director_company_wire_policy.c sway/stage_director_viewport.c \
+            -o "$RUNNER_TEMP/company-pre-admission" $(pkg-config --cflags --libs wayland-server)
+          for n in {1..10}; do timeout 5s "$RUNNER_TEMP/company-pre-admission"; done

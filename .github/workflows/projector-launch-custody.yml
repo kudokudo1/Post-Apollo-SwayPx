@@ -1,0 +1,25 @@
+name: Projector launch custody
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/projector-launch-custody.yml'
+      - 'include/sway/projector_launch_custody.h'
+      - 'sway/projector_launch_custody.c'
+      - 'tests/stage_director/test_projector_launch_custody.c'
+      - 'sway/meson.build'
+      - 'meson_options.txt'
+permissions:
+  contents: read
+jobs:
+  private-wayland-custody:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install runner-only Wayland headers
+        run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends libwayland-dev
+      - name: Test exact private connection and lifetime
+        run: |
+          grep -Fq "option('sd-projector-launch-custody', type: 'boolean', value: false," meson_options.txt
+          cc -std=c11 -D_POSIX_C_SOURCE=200809L -Wall -Wextra -Werror -Wno-unused-parameter -pedantic -Iinclude sway/projector_launch_custody.c tests/stage_director/test_projector_launch_custody.c $(pkg-config --cflags --libs wayland-server wayland-client) -o "$RUNNER_TEMP/projector-launch-custody"
+          "$RUNNER_TEMP/projector-launch-custody"

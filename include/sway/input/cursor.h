@@ -16,6 +16,7 @@
 #define SWAY_SCROLL_RIGHT KEY_MAX + 4
 
 struct pa_autoscroll_runtime;
+struct pa_os_runtime;
 
 struct sway_cursor {
 	struct sway_seat *seat;
@@ -84,6 +85,9 @@ struct sway_cursor {
 	enum seat_config_hide_cursor_when_typing hide_when_typing;
 
 	size_t pressed_button_count;
+#ifdef SD_AUTOSCROLL_OS_LIFECYCLE
+	struct pa_os_runtime *os_autoscroll;
+#endif
 };
 
 struct sway_node;

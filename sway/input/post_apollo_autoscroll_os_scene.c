@@ -15,6 +15,46 @@
 #include "sway/input/post_apollo_autoscroll_source.h"
 #include "sway/server.h"
 #include "sway/tree/root.h"
+#ifdef SD_AUTOSCROLL_OS_LIFECYCLE
+#include "sway/tree/workspace.h"
+#include "sway/tree/view.h"
+#include "sway/output.h"
+#include <wlr/types/wlr_compositor.h>
+
+bool pa_os_native_scene_idle(const struct sway_seat *seat) {
+    return seatop_is_default_for_autoscroll(seat) && seat->wlr_seat &&
+        !server.pending_transaction && !server.queued_transaction &&
+        !server.session_lock.lock &&
+        !wlr_seat_pointer_has_grab(seat->wlr_seat) &&
+        !wlr_seat_keyboard_has_grab(seat->wlr_seat);
+}
+bool pa_os_native_scene_matches(struct sway_seat *seat,struct wlr_input_device *device,
+        const struct pa_os_scroll_scene *bound) {
+    struct pa_autoscroll_owner_snapshot actual={0};
+    if (!bound || !pa_os_native_scene_idle(seat) || !seat->cursor ||
+        !pa_autoscroll_owner_snapshot_read(seat->cursor,device,&actual) ||
+        actual.seat!=bound->seat_epoch || actual.device!=bound->device_epoch ||
+        actual.target!=bound->target_epoch || actual.output!=bound->output_epoch) return false;
+    struct wlr_surface *hit=NULL;
+    double x=0,y=0;
+    struct sway_node *node=node_at_coords(seat,seat->cursor->cursor->x,
+        seat->cursor->cursor->y,&hit,&x,&y);
+    if (!hit || !hit->mapped || !node || node->type!=N_CONTAINER ||
+        !node->sway_container || node!=seat_get_focus(seat) ||
+        hit!=seat->wlr_seat->pointer_state.focused_surface ||
+        hit!=seat->wlr_seat->keyboard_state.focused_surface ||
+        !seat_is_input_allowed(seat,hit)) return false;
+    struct sway_container *leaf=node->sway_container;
+    struct sway_workspace *workspace=leaf->current.workspace;
+    struct sway_output *output=node_get_output(node);
+    return leaf->view && leaf->view->container==leaf &&
+        leaf->view->type==SWAY_VIEW_XDG_SHELL && leaf->view->surface==hit &&
+        workspace && workspace==leaf->pending.workspace && output &&
+        !workspace->node.destroying && !workspace->node.dirty &&
+        !workspace->node.instruction && workspace->current.output==output &&
+        output->current.active_workspace==workspace;
+}
+#endif
 
 static void changed(struct wl_listener *l,void *data) {
     (void)data;

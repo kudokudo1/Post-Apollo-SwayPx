@@ -299,6 +299,10 @@ sway_sources = files(
 )
 
 
+if get_option('sd-projector-launch-custody')
+	sway_sources += 'projector_launch_custody.c'
+endif
+
 if get_option('sd-ci-news-scene-probe')
 	sway_sources += 'stage_director_ci_scene_probe.c'
 endif
@@ -327,6 +331,23 @@ if wlroots_features['xwayland']
 	sway_sources += 'desktop/xwayland.c'
 endif
 
+if get_option('sd-autoscroll-os-lifecycle')
+	if not get_option('sd-autoscroll-pairing-read') or not wlroots_features['libinput_backend']
+		error('Autoscroll lifecycle requires native pairing snapshots and libinput')
+	endif
+	company_scene_ci_args = ['-DSD_AUTOSCROLL_OS_LIFECYCLE=1']
+	subdir('input/autoscroll_lifecycle')
+else
+	company_scene_ci_args = []
+endif
+
+if get_option('sd-autoscroll-test-session')
+	if not get_option('sd-autoscroll-os-lifecycle')
+		error('Autoscroll test session requires the optional native lifecycle')
+	endif
+	company_scene_ci_args += '-DSD_AUTOSCROLL_TEST_SESSION=1'
+endif
+
 if wlroots_features['libinput_backend']
 	sway_sources += 'input/libinput.c'
 	# Real read-only libinput candidate probe, never a physical credential.
@@ -338,7 +359,6 @@ endif
 
 # Compile the actual Company scene setters only in a separate disposable
 # CI derivation. Production never carries this preprocessor activation.
-company_scene_ci_args = []
 if get_option('sd-ci-company-scene-actuation')
 	company_scene_ci_args += '-DSD_STAGE_DIRECTOR_CI_COMPANY_SCENE_ACTUATION=1'
 endif
