@@ -61,6 +61,7 @@ with tempfile.TemporaryDirectory(prefix="native-spatial-",dir=os.environ["RUNNER
         assert first[3:9]==(53,41,320,240,320,240),first
         assert first[9].rstrip(b"\0")==b"HEADLESS-1",first
         assert request(2,1,first[2])[0]==0
+        print('SD_NATIVE_SPATIAL_INITIAL_SAMPLE',first,flush=True)
         second=request(2,0,first[2])
         assert second[:3]==(1,2,1) and second[3:]==first[3:],second
         def command(p,text,expected):
@@ -68,6 +69,7 @@ with tempfile.TemporaryDirectory(prefix="native-spatial-",dir=os.environ["RUNNER
             line(p,expected)
         command(owner,"u","UNMAPPED")
         assert request(2,0,first[2])[0]==0
+        print("SD_NATIVE_SPATIAL_UNMAP_REVOKED",flush=True)
         command(owner,"m","REMAPPED")
         assert request(2,0,first[2])[0]==0, "old generation survived remap"
         fresh=request(1,0)

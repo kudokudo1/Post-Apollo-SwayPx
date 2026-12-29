@@ -19,7 +19,7 @@ struct fixture {
     struct wl_surface *surface;
     struct zwlr_layer_surface_v1 *role;
     struct wl_buffer *buffer;
-    bool configured, closed;
+    bool configured, closed, accepting_configures;
 };
 static void global(void *data, struct wl_registry *r, uint32_t name,
         const char *iface, uint32_t version) {
@@ -39,6 +39,9 @@ static const struct wl_registry_listener globals = {global,removed};
 static void configured(void *data, struct zwlr_layer_surface_v1 *role,
         uint32_t serial, uint32_t width, uint32_t height) {
     struct fixture *f = data;
+    /* A null-buffer commit resets layer-shell configure serials. Ignore
+     * queued notifications belonging to the retired mapping. */
+    if (!f->accepting_configures) return;
     assert(width==320 && height==240);
     zwlr_layer_surface_v1_ack_configure(role,serial);
     f->configured=true;
@@ -49,6 +52,7 @@ static void closed(void *data, struct zwlr_layer_surface_v1 *role) {
 static const struct zwlr_layer_surface_v1_listener events={configured,closed};
 static bool map(struct fixture *f) {
     f->configured=false;
+    f->accepting_configures=true;
     zwlr_layer_surface_v1_set_size(f->role,320,240);
     zwlr_layer_surface_v1_set_anchor(f->role,
         ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP|ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT);
@@ -97,8 +101,11 @@ int main(void) {
     int cmd;
     while((cmd=getchar())!=EOF && cmd!='q') {
         if(cmd=='u') {
+            assert(wl_display_roundtrip(f.d)>=0);
+            f.accepting_configures=false;
             wl_surface_attach(f.surface,NULL,0,0);
             wl_surface_commit(f.surface);
+            assert(wl_display_roundtrip(f.d)>=0);
             assert(wl_display_roundtrip(f.d)>=0);
             puts("UNMAPPED"); fflush(stdout);
         } else if(cmd=='m') {
