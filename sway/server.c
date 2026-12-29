@@ -271,6 +271,10 @@ static void handle_new_foreign_toplevel_capture_request(struct wl_listener *list
 	wlr_ext_foreign_toplevel_image_capture_source_manager_v1_request_accept(request, view->image_capture_source);
 }
 
+#ifdef SD_CI_NATIVE_SPATIAL_OBSERVE
+bool sway_ci_spatial_observe_init(struct wl_display *display);
+#endif
+
 bool server_init(struct sway_server *server) {
 	sway_log(SWAY_DEBUG, "Initializing Wayland server");
 	server->wl_display = wl_display_create();
@@ -279,6 +283,9 @@ bool server_init(struct sway_server *server) {
 		return false;
 	}
 	server->wl_event_loop = wl_display_get_event_loop(server->wl_display);
+#ifdef SD_CI_NATIVE_SPATIAL_OBSERVE
+	if (!sway_ci_spatial_observe_init(server->wl_display)) return false;
+#endif
 
 	wl_display_set_global_filter(server->wl_display, filter_global, NULL);
 	stage_director_weather_watch_protocol_init(server->wl_display);

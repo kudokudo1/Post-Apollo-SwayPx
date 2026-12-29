@@ -25,3 +25,5 @@ option('sd-projector-launch-custody', type: 'boolean', value: false, description
 option('sd-company-local-intent-receipt', type: 'boolean', value: false, description: 'Test build only: bind selected Company launch intent to physical seat receipt; no scene or input authority')
 
 option('sd-cord-move-experiment', type: 'boolean', value: false, description: 'Private fixed-size Stage Director cord experiment; no grant issuer')
+
+option('sd-ci-native-spatial-observe', type: 'boolean', value: false, description: 'Isolated CI inherited-FD same-client native layer geometry observation, no authority')
