@@ -1,0 +1,64 @@
+name: Stage Director exact QPA native geometry to Atlas (isolated CI)
+on:
+  pull_request:
+    branches: [master, dot/stage-director-native-spatial-readonly-witness]
+    paths:
+      - 'sway/desktop/layer_shell.c'
+      - 'tests/stage_director/native_spatial_qpa/**'
+      - '.github/workflows/stage-director-native-spatial-qpa-atlas.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  qpa-native-atlas:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: kudokudo1/The-Post-Apollo-Project
+          ref: 7e732834f75a540d4c44984ffee8a59ae86f6fc3
+          path: core-atlas-fixture
+          persist-credentials: false
+      - uses: cachix/install-nix-action@v31
+        with:
+          extra_nix_config: |
+            max-jobs = 2
+            cores = 2
+      - name: Build isolated compositor and matching Qt QPA plugin/runtime
+        run: |
+          set -euo pipefail
+          native="$(nix build --impure --expr '(import ./tests/stage_director/ci_native_spatial.nix).compositor' --no-link --print-out-paths --show-trace | tail -n 1)"
+          qs="$(nix build --impure --expr '(import ./tests/stage_director/native_spatial_qpa/default.nix).quickshell' --no-link --print-out-paths --show-trace | tail -n 1)"
+          plugin="$(nix build --impure --expr '(import ./tests/stage_director/native_spatial_qpa/default.nix).plugin' --no-link --print-out-paths --show-trace --print-build-logs | tail -n 1)"
+          mesa="$(nix eval --raw --impure --expr 'let f = builtins.getFlake (toString ./.); in f.inputs.nixpkgs.legacyPackages.x86_64-linux.mesa.outPath')"
+          test -x "$native/bin/sway"
+          qsbin="$qs/bin/quickshell"
+          if [ ! -x "$qsbin" ]; then qsbin="$qs/bin/qs"; fi
+          test -x "$qsbin"
+          test -f "$plugin/lib/qt6/qml/NativeSpatialProbe/qmldir"
+          printf 'SD_NATIVE_SWAY=%s\nSD_NATIVE_QS=%s\nSD_NATIVE_PLUGIN=%s\nSD_NATIVE_MESA=%s\n' "$native/bin/sway" "$qsbin" "$plugin" "$mesa" >> "$GITHUB_ENV"
+      - name: Run actual Quickshell QPA window through native receipt into core Atlas
+        run: |
+          set -euo pipefail
+          test "$CI" = true && test "$GITHUB_ACTIONS" = true
+          test -n "$RUNNER_TEMP" && test -c /dev/udmabuf
+          test "$(stat -Lc '%u' /dev/udmabuf)" = 0
+          acl=""
+          cleanup() {
+            if [ -n "$acl" ]; then
+              sudo -n setfacl --restore="$acl"
+              rm -f "$acl"
+            fi
+          }
+          trap cleanup EXIT
+          if ! python3 -c 'import os; os.close(os.open("/dev/udmabuf",os.O_RDWR|os.O_CLOEXEC))'; then
+            ! getfacl -cp /dev/udmabuf | grep -Eq "^user:$(id -u):"
+            acl="$(mktemp "$RUNNER_TEMP/qpa-spatial-acl.XXXXXXXX")"
+            getfacl -p /dev/udmabuf > "$acl"
+            sudo -n setfacl -m "u:$(id -u):rw" /dev/udmabuf
+          fi
+          python3 -B tests/stage_director/native_spatial_qpa/run.py "$SD_NATIVE_SWAY" "$SD_NATIVE_QS" "$SD_NATIVE_PLUGIN" "$SD_NATIVE_MESA" "$PWD/core-atlas-fixture"
