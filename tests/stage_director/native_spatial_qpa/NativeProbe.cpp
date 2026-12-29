@@ -31,6 +31,7 @@ class NativeProbe : public QObject {
     QString output_;
     QString session_=qEnvironmentVariable("SD_QPA_SPATIAL_SESSION");
     int fd_=qEnvironmentVariableIntValue("SD_QPA_SPATIAL_CONTROL");
+    mutable bool transportFailed_=false;
     int peer_=qEnvironmentVariableIntValue("SD_QPA_SPATIAL_PEER");
     bool peerMatches(int fd) const {
         struct ucred cred{};
@@ -39,7 +40,7 @@ class NativeProbe : public QObject {
             && cred.pid==peer_ && cred.uid==getuid() && cred.gid==getgid();
     }
     bool enabled() const {
-        return qEnvironmentVariable("CI")=="true" && qEnvironmentVariable("GITHUB_ACTIONS")=="true"
+        return !transportFailed_ && qEnvironmentVariable("CI")=="true" && qEnvironmentVariable("GITHUB_ACTIONS")=="true"
             && qEnvironmentVariable("SD_QPA_SPATIAL")=="1" && !session_.isEmpty()
             && !std::strcmp(qVersion(),QT_VERSION_STR) && peerMatches(fd_);
     }
@@ -63,11 +64,11 @@ class NativeProbe : public QObject {
         if (delivered) *delivered=false;
         if(!enabled() || !root) return result;
         timeval deadline{0,500000};
-        if(setsockopt(fd_,SOL_SOCKET,SO_RCVTIMEO,&deadline,sizeof deadline)) return result;
+        if(setsockopt(fd_,SOL_SOCKET,SO_RCVTIMEO,&deadline,sizeof deadline)) { transportFailed_=true; return result; }
         // The exact same-client root is all QPA knows. The compositor derives role.
         Request request{op,0,root,0,generation};
         if(send(fd_,&request,sizeof request,MSG_NOSIGNAL)!=sizeof request ||
-           recv(fd_,&result,sizeof result,MSG_TRUNC)!=sizeof result) return {};
+           recv(fd_,&result,sizeof result,MSG_TRUNC)!=sizeof result) { transportFailed_=true; return {}; }
         if (delivered) *delivered=true;
         return result;
     }
