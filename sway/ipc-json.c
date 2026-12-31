@@ -6,6 +6,7 @@
 #include <wlr/config.h>
 #include <wlr/types/wlr_content_type_v1.h>
 #include <wlr/types/wlr_output.h>
+#include <wlr/types/wlr_tablet_pad.h>
 #include <wlr/types/wlr_xcursor_manager.h>
 #include <wlr/types/wlr_ext_foreign_toplevel_list_v1.h>
 #include <xkbcommon/xkbcommon.h>
@@ -1265,6 +1266,30 @@ static json_object *describe_tablet_mapping(struct sway_input_device *device) {
 	return receipt;
 }
 
+static json_object *describe_pad_controls(struct sway_input_device *device) {
+	if (!device || device->is_virtual || device->wlr_device->type!=WLR_INPUT_DEVICE_TABLET_PAD) return NULL;
+	uint64_t incarnation=pa_autoscroll_lifetime_epoch(&device->autoscroll_lifetime,PA_LIFETIME_DEVICE);
+	if (!incarnation) return NULL;
+	struct wlr_tablet_pad *pad=wlr_tablet_pad_from_input_device(device->wlr_device);
+	json_object *out=json_object_new_object(),*groups=json_object_new_array();
+	json_object_object_add(out,"incarnation",json_object_new_uint64(incarnation));
+	json_object_object_add(out,"groups",groups);
+	struct wlr_tablet_pad_group *group=NULL;unsigned index=0;
+	wl_list_for_each(group,&pad->groups,link) {
+		if (index>=16) break;
+		json_object *g=json_object_new_object();
+		json_object_object_add(g,"id",json_object_new_int(index++));
+		json_object_object_add(g,"modes",json_object_new_int(group->mode_count>16?16:group->mode_count));
+		json_object *buttons=json_object_new_array(),*rings=json_object_new_array(),*strips=json_object_new_array();
+		for(size_t i=0;i<group->button_count&&i<64;i++)if(group->buttons[i]<64)json_object_array_add(buttons,json_object_new_int(group->buttons[i]));
+		for(size_t i=0;i<group->ring_count&&i<16;i++)if(group->rings[i]<16)json_object_array_add(rings,json_object_new_int(group->rings[i]));
+		for(size_t i=0;i<group->strip_count&&i<16;i++)if(group->strips[i]<16)json_object_array_add(strips,json_object_new_int(group->strips[i]));
+		json_object_object_add(g,"buttons",buttons);json_object_object_add(g,"rings",rings);json_object_object_add(g,"strips",strips);
+		json_object_array_add(groups,g);
+	}
+	return out;
+}
+
 json_object *ipc_json_describe_input(struct sway_input_device *device) {
 	if (!(sway_assert(device, "Device must not be null"))) {
 		return NULL;
@@ -1281,6 +1306,9 @@ json_object *ipc_json_describe_input(struct sway_input_device *device) {
 			input_device_get_type(device)));
 	if (device->wlr_device->type == WLR_INPUT_DEVICE_TABLET) {
 		json_object_object_add(object, "post_apollo_tablet_mapping", describe_tablet_mapping(device));
+	}
+	if (device->wlr_device->type == WLR_INPUT_DEVICE_TABLET_PAD) {
+		json_object_object_add(object,"post_apollo_pad_controls",describe_pad_controls(device));
 	}
 
 	if (device->wlr_device->type == WLR_INPUT_DEVICE_KEYBOARD) {
