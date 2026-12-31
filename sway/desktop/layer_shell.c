@@ -96,7 +96,16 @@ static struct spatial_sample spatial_ci_request(struct spatial_request request) 
     if (request.client > 1 || !spatial_ci.clients[request.client]) return result;
     struct wl_client *caller = spatial_ci.clients[request.client];
     struct wl_resource *root = wl_client_get_object(caller, request.root);
-    struct wl_resource *role = wl_client_get_object(caller, request.role);
+    struct wl_resource *role = request.role ? wl_client_get_object(caller, request.role) : NULL;
+    /* QPA exposes the same-client wl_surface, not the private layer role.
+     * Resolve that role from the exact root inside the compositor, never
+     * by a namespace or client-provided numeric role from another connection. */
+    if (!request.role && caller == spatial_ci.clients[0] && root &&
+            !strcmp(wl_resource_get_class(root), "wl_surface")) {
+        struct wlr_surface *surface = wlr_surface_from_resource(root);
+        struct wlr_layer_surface_v1 *native_role = wlr_layer_surface_v1_try_from_wlr_surface(surface);
+        if (native_role) role = native_role->resource;
+    }
     struct sway_layer_surface *layer = spatial_ci_lookup(caller, root, role);
     if (!layer) return result;
     if (request.op == 1) {
