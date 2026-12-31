@@ -22,5 +22,11 @@ void ipc_event_shutdown(const char *reason);
 void ipc_event_binding(struct sway_binding *binding);
 void ipc_event_input(const char *change, struct sway_input_device *device);
 void ipc_event_output(void);
+bool ipc_pa_pad_action(struct sway_input_device *device, unsigned group,
+		unsigned mode, const char *kind, unsigned index, int direction,
+		uint32_t time_msec);
+uint64_t ipc_pa_pad_generation(void);
+bool ipc_pa_pad_bound(struct sway_input_device *device,unsigned group,unsigned mode,const char *kind,unsigned index);
+void ipc_pa_pad_device_removed(struct sway_input_device *device);
 
 #endif

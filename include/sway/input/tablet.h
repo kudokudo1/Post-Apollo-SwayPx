@@ -28,6 +28,8 @@ struct sway_tablet_tool {
 	struct wl_listener tool_destroy;
 };
 
+struct pa_pad_axis_state {bool active,consumed;unsigned mode;uint64_t generation;double position,accum;uint32_t time;};
+
 struct sway_tablet_pad {
 	struct wl_list link;
 	struct sway_seat_device *seat_device;
@@ -39,6 +41,11 @@ struct sway_tablet_pad {
 	struct wl_listener button;
 	struct wl_listener ring;
 	struct wl_listener strip;
+
+	/* Bound event-state only, never persisted or broadcast. */
+	bool pa_button_consumed[64];
+	bool pa_button_down[64];
+	struct pa_pad_axis_state pa_ring[16],pa_strip[16];
 
 	struct wlr_surface *current_surface;
 	struct wl_listener surface_destroy;

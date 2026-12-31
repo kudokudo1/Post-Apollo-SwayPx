@@ -14,6 +14,7 @@
 #include <sys/un.h>
 #include <unistd.h>
 #include <wayland-server-core.h>
+#include <wlr/types/wlr_tablet_pad.h>
 #include "sway/commands.h"
 #include "sway/config.h"
 #include "sway/desktop/transaction.h"
@@ -63,6 +64,136 @@ void ipc_client_handle_command(struct ipc_client *client, uint32_t payload_lengt
 	enum ipc_command_type payload_type);
 bool ipc_send_reply(struct ipc_client *client, enum ipc_command_type payload_type,
 	const char *payload, uint32_t payload_length);
+
+/* A profile is session-only and exclusively held by its configuring IPC
+ * client. No raw tablet events, arbitrary commands or default mappings. */
+#define PA_PAD_MAX 64
+struct pa_pad_binding {uint64_t incarnation;unsigned group,mode,index;int direction;const char *kind,*action;};
+static struct ipc_client *pa_pad_owner;
+static struct pa_pad_binding pa_pad_bindings[PA_PAD_MAX];
+static size_t pa_pad_count;
+static uint64_t pa_pad_generation,pa_pad_sequence;
+static uint32_t pa_pad_last_time;
+static bool pa_pad_has_time;
+static const char *pa_pad_actions[]={"todo","social","finance","notifications","apolloHub","clock","weatherStation","media","git","hospital"};
+static const char *pa_pad_action_name(const char *name) {
+	for(size_t i=0;name&&i<sizeof(pa_pad_actions)/sizeof(pa_pad_actions[0]);i++)
+		if(strcmp(name,pa_pad_actions[i])==0)return pa_pad_actions[i];
+	return NULL;
+}
+static void pa_pad_clear(void) {
+	pa_pad_owner=NULL;pa_pad_count=0;pa_pad_has_time=false;pa_pad_sequence=0;
+}
+static bool pa_pad_send(const char *action) {
+	if(!pa_pad_owner||!action||pa_pad_sequence==UINT64_MAX)return false;
+	json_object *obj=json_object_new_object();
+	json_object_object_add(obj,"version",json_object_new_int(1));
+	json_object_object_add(obj,"action",json_object_new_string(action));
+	json_object_object_add(obj,"generation",json_object_new_uint64(pa_pad_generation));
+	json_object_object_add(obj,"sequence",json_object_new_uint64(++pa_pad_sequence));
+	const char *msg=json_object_to_json_string(obj);
+	bool ok=ipc_send_reply(pa_pad_owner,IPC_EVENT_PA_PAD_ACTION,msg,strlen(msg));
+	json_object_put(obj);return ok;
+}
+void ipc_pa_pad_device_removed(struct sway_input_device *device) {
+	if(!device||device->wlr_device->type!=WLR_INPUT_DEVICE_TABLET_PAD||!pa_pad_owner)return;
+	uint64_t incarnation=pa_autoscroll_lifetime_epoch(&device->autoscroll_lifetime,PA_LIFETIME_DEVICE);
+	for(size_t i=0;i<pa_pad_count;i++)if(pa_pad_bindings[i].incarnation==incarnation){
+		(void)pa_pad_send("revoked");pa_pad_clear();return;
+	}
+}
+uint64_t ipc_pa_pad_generation(void){return pa_pad_owner?pa_pad_generation:0;}
+bool ipc_pa_pad_bound(struct sway_input_device *device,unsigned group,unsigned mode,const char *kind,unsigned index) {
+	if(!pa_pad_owner||!device||device->is_virtual||device->wlr_device->type!=WLR_INPUT_DEVICE_TABLET_PAD)return false;
+	const uint64_t incarnation=pa_autoscroll_lifetime_epoch(&device->autoscroll_lifetime,PA_LIFETIME_DEVICE);
+	for(size_t i=0;incarnation&&i<pa_pad_count;i++){
+		struct pa_pad_binding *b=&pa_pad_bindings[i];
+		if(b->incarnation==incarnation&&b->group==group&&b->mode==mode&&b->index==index&&strcmp(b->kind,kind)==0)return true;
+	}
+	return false;
+}
+bool ipc_pa_pad_action(struct sway_input_device *device,unsigned group,unsigned mode,const char *kind,unsigned index,int direction,uint32_t time_msec) {
+	if(!pa_pad_owner||!device||device->is_virtual||device->wlr_device->type!=WLR_INPUT_DEVICE_TABLET_PAD)return false;
+	const uint64_t incarnation=pa_autoscroll_lifetime_epoch(&device->autoscroll_lifetime,PA_LIFETIME_DEVICE);
+	if(!incarnation)return false;
+	for(size_t i=0;i<pa_pad_count;i++){
+		struct pa_pad_binding *b=&pa_pad_bindings[i];
+		if(b->incarnation!=incarnation||b->group!=group||b->mode!=mode||b->index!=index||b->direction!=direction||strcmp(b->kind,kind)!=0)continue;
+		if(pa_pad_has_time&&(uint32_t)(time_msec-pa_pad_last_time)<120)return true; // consume bounded repeated action
+		pa_pad_last_time=time_msec;pa_pad_has_time=true;
+		return pa_pad_send(b->action);
+	}
+	return false;
+}
+static bool pa_pad_get(json_object *obj,const char *key,enum json_type type,json_object **value) {
+	return json_object_object_get_ex(obj,key,value)&&json_object_is_type(*value,type);
+}
+static bool pa_pad_control_present(struct wlr_tablet_pad *pad,unsigned group_id,unsigned mode,const char *kind,unsigned index) {
+	struct wlr_tablet_pad_group *g=NULL;unsigned at=0;
+	wl_list_for_each(g,&pad->groups,link){
+		if(at++!=group_id)continue;
+		if(mode>=g->mode_count)return false;
+		unsigned *items=NULL;size_t n=0;
+		if(strcmp(kind,"button")==0){items=g->buttons;n=g->button_count;}
+		else if(strcmp(kind,"ring")==0){items=g->rings;n=g->ring_count;}
+		else{items=g->strips;n=g->strip_count;}
+		for(size_t i=0;i<n;i++)if(items[i]==index)return true;
+		return false;
+	}
+	return false;
+}
+static bool pa_pad_parse_binding(json_object *obj,struct pa_pad_binding *out) {
+	json_object *id,*inc,*group,*mode,*kind,*index,*direction,*action;
+	if(!obj||!json_object_is_type(obj,json_type_object)||json_object_object_length(obj)!=8||
+		!pa_pad_get(obj,"device",json_type_string,&id)||!pa_pad_get(obj,"incarnation",json_type_int,&inc)||
+		!pa_pad_get(obj,"group",json_type_int,&group)||!pa_pad_get(obj,"mode",json_type_int,&mode)||
+		!pa_pad_get(obj,"kind",json_type_string,&kind)||!pa_pad_get(obj,"index",json_type_int,&index)||
+		!pa_pad_get(obj,"direction",json_type_int,&direction)||!pa_pad_get(obj,"action",json_type_string,&action))return false;
+	const char *name=json_object_get_string(id),*k=json_object_get_string(kind),*a=pa_pad_action_name(json_object_get_string(action));
+	int64_t g=json_object_get_int64(group),m=json_object_get_int64(mode),i=json_object_get_int64(index),d=json_object_get_int64(direction);
+	uint64_t incarnation=json_object_get_uint64(inc);
+	if(!name||strlen(name)>200||strlen(name)!=(size_t)json_object_get_string_len(id)||strlen(k)!=(size_t)json_object_get_string_len(kind)||strlen(json_object_get_string(action))!=(size_t)json_object_get_string_len(action)||!incarnation||!a||g<0||g>=16||m<0||m>=16||i<0||
+		(strcmp(k,"button")==0?(i>=64||d!=0):((strcmp(k,"ring")!=0&&strcmp(k,"strip")!=0)||i>=16||(d!=-1&&d!=1))))return false;
+	struct sway_input_device *device=NULL,*candidate=NULL;
+	wl_list_for_each(candidate,&server.input->devices,link){
+		if(strcmp(candidate->identifier,name)!=0)continue;
+		if(device)return false;
+		device=candidate;
+	}
+	if(!device||device->is_virtual||device->wlr_device->type!=WLR_INPUT_DEVICE_TABLET_PAD||
+		pa_autoscroll_lifetime_epoch(&device->autoscroll_lifetime,PA_LIFETIME_DEVICE)!=incarnation||
+		!pa_pad_control_present(wlr_tablet_pad_from_input_device(device->wlr_device),g,m,k,i))return false;
+	*out=(struct pa_pad_binding){incarnation,g,m,i,d,strcmp(k,"button")==0?"button":strcmp(k,"ring")==0?"ring":"strip",a};return true;
+}
+static void pa_pad_profile(struct ipc_client *client,const char *buf,uint32_t length) {
+	bool success=false;
+	if(length==0||length>16384)goto reply;
+	json_tokener *tok=json_tokener_new();if(!tok)goto reply;
+	json_object *obj=json_tokener_parse_ex(tok,buf,length);
+	bool exact=json_tokener_get_error(tok)==json_tokener_success&&json_tokener_get_parse_end(tok)==length;
+	json_tokener_free(tok);
+	json_object *op,*bindings;
+	if(!exact||!obj||!json_object_is_type(obj,json_type_object)||!pa_pad_get(obj,"op",json_type_string,&op))goto cleanup;
+	const char *operation=json_object_get_string(op);
+	if(strlen(operation)!=(size_t)json_object_get_string_len(op))goto cleanup;
+	if(strcmp(operation,"disarm")==0&&json_object_object_length(obj)==1&&pa_pad_owner==client){pa_pad_clear();success=true;goto cleanup;}
+	if(strcmp(operation,"arm")!=0||json_object_object_length(obj)!=2||!pa_pad_get(obj,"bindings",json_type_array,&bindings)||
+		(pa_pad_owner&&pa_pad_owner!=client)||pa_pad_generation==UINT64_MAX)goto cleanup;
+	size_t n=json_object_array_length(bindings);if(!n||n>PA_PAD_MAX)goto cleanup;
+	struct pa_pad_binding draft[PA_PAD_MAX];
+	for(size_t i=0;i<n;i++){
+		if(!pa_pad_parse_binding(json_object_array_get_idx(bindings,i),&draft[i]))goto cleanup;
+		for(size_t j=0;j<i;j++)if(draft[i].incarnation==draft[j].incarnation&&draft[i].group==draft[j].group&&
+			draft[i].mode==draft[j].mode&&draft[i].index==draft[j].index&&draft[i].direction==draft[j].direction&&strcmp(draft[i].kind,draft[j].kind)==0)goto cleanup;
+	}
+	memcpy(pa_pad_bindings,draft,n*sizeof(*draft));pa_pad_count=n;pa_pad_owner=client;pa_pad_generation++;pa_pad_sequence=0;pa_pad_has_time=false;success=true;
+cleanup:
+	if(obj)json_object_put(obj);
+reply:;
+	json_object *r=json_object_new_object();json_object_object_add(r,"success",json_object_new_boolean(success));
+	if(success)json_object_object_add(r,"generation",json_object_new_uint64(pa_pad_generation));
+	const char *msg=json_object_to_json_string(r);ipc_send_reply(client,IPC_PA_PAD_PROFILE,msg,strlen(msg));json_object_put(r);
+}
 
 static void handle_display_destroy(struct wl_listener *listener, void *data) {
 	if (ipc_event_source) {
@@ -565,6 +696,7 @@ void ipc_client_disconnect(struct ipc_client *client) {
 		return;
 	}
 
+	if(pa_pad_owner==client)pa_pad_clear();
 	shutdown(client->fd, SHUT_RDWR);
 
 	sway_log(SWAY_INFO, "IPC Client %d disconnected", client->fd);
@@ -615,6 +747,7 @@ void ipc_client_handle_command(struct ipc_client *client, uint32_t payload_lengt
 		return;
 	}
 
+	if(payload_type==IPC_PA_PAD_PROFILE&&payload_length>16384){ipc_client_disconnect(client);return;}
 	char *buf = malloc(payload_length + 1);
 	if (!buf) {
 		sway_log_errno(SWAY_INFO, "Unable to allocate IPC payload");
@@ -635,6 +768,7 @@ void ipc_client_handle_command(struct ipc_client *client, uint32_t payload_lengt
 	buf[payload_length] = '\0';
 
 	switch (payload_type) {
+	case IPC_PA_PAD_PROFILE: pa_pad_profile(client,buf,payload_length);goto exit_cleanup;
 	case IPC_COMMAND:
 	{
 		char *line = strtok(buf, "\n");

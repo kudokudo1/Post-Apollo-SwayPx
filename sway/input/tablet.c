@@ -1,4 +1,7 @@
 #include <stdlib.h>
+#include <math.h>
+#include <string.h>
+#include "sway/ipc-server.h"
 #include <wlr/config.h>
 #include <wlr/types/wlr_tablet_v2.h>
 #include <wlr/types/wlr_tablet_tool.h>
@@ -198,9 +201,46 @@ static void handle_tablet_pad_attach(struct wl_listener *listener,
 	attach_tablet_pad(pad, tool->tablet);
 }
 
+/* Ring/strip events omit group; resolve only a unique advertised group.
+ * A mapped axis consumes its complete gesture, including stop, so a client
+ * never receives half a gesture. Unmapped controls retain native forwarding. */
+static int pa_axis_group(struct wlr_tablet_pad *pad,unsigned index,bool ring) {
+	struct wlr_tablet_pad_group *g=NULL;int result=-1;unsigned at=0;
+	wl_list_for_each(g,&pad->groups,link){
+		unsigned *items=ring?g->rings:g->strips;size_t n=ring?g->ring_count:g->strip_count;
+		for(size_t i=0;i<n;i++)if(items[i]==index){if(result!=-1)return -1;result=at;}
+		at++;
+	}
+	return result;
+}
+static bool pa_axis(struct sway_tablet_pad *pad,unsigned index,unsigned mode,double position,uint32_t time,bool ring) {
+	if(index>=16||!isfinite(position))return false;
+	struct pa_pad_axis_state *state=ring?&pad->pa_ring[index]:&pad->pa_strip[index];
+	const char *kind=ring?"ring":"strip";int group=pa_axis_group(pad->wlr,index,ring);
+	if(position<0){bool consumed=state->active&&state->consumed;state->active=false;return consumed;}
+	if(group<0||position>(ring?360:1))return false;
+	struct sway_input_device *device=pad->seat_device->input_device;
+	if(!state->active||state->mode!=mode||(uint32_t)(time-state->time)>500){
+		*state=(struct pa_pad_axis_state){.active=true,.consumed=ipc_pa_pad_bound(device,group,mode,kind,index),.mode=mode,.generation=ipc_pa_pad_generation(),.position=position,.time=time};
+		return state->consumed;
+	}
+	double delta=position-state->position;state->position=position;state->time=time;
+	if(!state->consumed)return false;
+	if(state->generation!=ipc_pa_pad_generation())return true;
+	if(ring){if(delta>180)delta-=360;else if(delta<-180)delta+=360;}
+	state->accum+=delta;
+	double threshold=ring?24:.15;
+	if(fabs(state->accum)>=threshold){
+		int direction=state->accum>0?1:-1;state->accum=0;
+		(void)ipc_pa_pad_action(device,group,mode,kind,index,direction,time);
+	}
+	return true;
+}
+
 static void handle_tablet_pad_ring(struct wl_listener *listener, void *data) {
 	struct sway_tablet_pad *pad = wl_container_of(listener, pad, ring);
 	struct wlr_tablet_pad_ring_event *event = data;
+	if(pa_axis(pad,event->ring,event->mode,event->position,event->time_msec,true))return;
 
 	if (!pad->current_surface) {
 		return;
@@ -215,6 +255,7 @@ static void handle_tablet_pad_ring(struct wl_listener *listener, void *data) {
 static void handle_tablet_pad_strip(struct wl_listener *listener, void *data) {
 	struct sway_tablet_pad *pad = wl_container_of(listener, pad, strip);
 	struct wlr_tablet_pad_strip_event *event = data;
+	if(pa_axis(pad,event->strip,event->mode,event->position,event->time_msec,false))return;
 
 	if (!pad->current_surface) {
 		return;
@@ -229,6 +270,20 @@ static void handle_tablet_pad_strip(struct wl_listener *listener, void *data) {
 static void handle_tablet_pad_button(struct wl_listener *listener, void *data) {
 	struct sway_tablet_pad *pad = wl_container_of(listener, pad, button);
 	struct wlr_tablet_pad_button_event *event = data;
+	if(event->button<64){
+		const unsigned i=event->button;
+		if(event->state==WLR_BUTTON_PRESSED){
+			if(!pad->pa_button_down[i]){
+				pad->pa_button_down[i]=true;
+				pad->pa_button_consumed[i]=ipc_pa_pad_action(pad->seat_device->input_device,event->group,event->mode,"button",i,0,event->time_msec);
+			}
+			if(pad->pa_button_consumed[i])return;
+		}else if(event->state==WLR_BUTTON_RELEASED){
+			bool consumed=pad->pa_button_consumed[i];
+			pad->pa_button_down[i]=false;pad->pa_button_consumed[i]=false;
+			if(consumed)return;
+		}
+	}
 
 	if (!pad->current_surface) {
 		return;
