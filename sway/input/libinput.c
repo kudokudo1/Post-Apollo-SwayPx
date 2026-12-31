@@ -313,7 +313,12 @@ bool sway_input_configure_libinput_device(struct sway_input_device *input_device
 		changed |= set_dwtp(device, ic->dwtp);
 	}
 	if (ic->calibration_matrix.configured) {
-		changed |= set_calibration_matrix(device, ic->calibration_matrix.matrix);
+		const bool calibration_changed = set_calibration_matrix(device, ic->calibration_matrix.matrix);
+		changed |= calibration_changed;
+		if (calibration_changed && input_device->wlr_device->type == WLR_INPUT_DEVICE_TABLET &&
+				input_device->tablet_mapping_generation < UINT64_MAX) {
+			input_device->tablet_mapping_generation++;
+		}
 	}
 
 	return changed;
@@ -388,7 +393,12 @@ void sway_input_reset_libinput_device(struct sway_input_device *input_device) {
 
 	float matrix[6];
 	libinput_device_config_calibration_get_default_matrix(device, matrix);
-	changed |= set_calibration_matrix(device, matrix);
+	const bool calibration_changed = set_calibration_matrix(device, matrix);
+	changed |= calibration_changed;
+	if (calibration_changed && input_device->wlr_device->type == WLR_INPUT_DEVICE_TABLET &&
+			input_device->tablet_mapping_generation < UINT64_MAX) {
+		input_device->tablet_mapping_generation++;
+	}
 
 	if (changed) {
 		ipc_event_input("libinput_config", input_device);

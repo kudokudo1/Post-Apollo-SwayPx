@@ -727,6 +727,17 @@ static void seat_apply_input_mapping(struct sway_seat *seat,
 	struct wlr_box *mapped_to_region = ic == NULL ? NULL : ic->mapped_to_region;
 	enum input_config_mapped_to mapped_to =
 		ic == NULL ? MAPPED_TO_DEFAULT : ic->mapped_to;
+	const bool tablet = sway_device->input_device->wlr_device->type == WLR_INPUT_DEVICE_TABLET;
+	if (tablet) {
+		if (sway_device->input_device->tablet_mapping_generation < UINT64_MAX) {
+			sway_device->input_device->tablet_mapping_generation++;
+		}
+		/* Refuse an old receipt on default, reset or failed output lookup. */
+		sway_device->tablet_mapping_kind = MAPPED_TO_DEFAULT;
+		sway_device->tablet_mapping_output[0] = '\0';
+		sway_device->tablet_mapping_output_epoch = 0;
+	}
+
 
 	switch (mapped_to) {
 	case MAPPED_TO_DEFAULT:;
@@ -786,6 +797,12 @@ static void seat_apply_input_mapping(struct sway_seat *seat,
 			sway_device->input_device->wlr_device, output->wlr_output);
 		wlr_cursor_map_input_to_region(seat->cursor->cursor,
 			sway_device->input_device->wlr_device, NULL);
+		if (tablet && ic && ic->mapped_to == MAPPED_TO_OUTPUT &&
+				strlen(output->wlr_output->name) < sizeof(sway_device->tablet_mapping_output)) {
+			sway_device->tablet_mapping_kind = MAPPED_TO_OUTPUT;
+			strcpy(sway_device->tablet_mapping_output, output->wlr_output->name);
+			sway_device->tablet_mapping_output_epoch = output_autoscroll_lifetime_epoch(output);
+		}
 		sway_log(SWAY_DEBUG,
 			"Mapped to output %s", output->wlr_output->name);
 		return;
@@ -798,6 +815,10 @@ static void seat_apply_input_mapping(struct sway_seat *seat,
 			sway_device->input_device->wlr_device, NULL);
 		wlr_cursor_map_input_to_region(seat->cursor->cursor,
 			sway_device->input_device->wlr_device, mapped_to_region);
+		if (tablet) {
+			sway_device->tablet_mapping_kind = MAPPED_TO_REGION;
+			sway_device->tablet_mapping_region = *mapped_to_region;
+		}
 		return;
 	}
 }

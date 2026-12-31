@@ -63,6 +63,11 @@ struct sway_seat_device {
 	struct sway_switch *switch_device;
 	struct sway_tablet *tablet;
 	struct sway_tablet_pad *tablet_pad;
+	/* Receipt of the last explicit mapping actually applied to this seat. */
+	enum input_config_mapped_to tablet_mapping_kind;
+	char tablet_mapping_output[128];
+	uint64_t tablet_mapping_output_epoch;
+	struct wlr_box tablet_mapping_region;
 	struct wl_list link; // sway_seat::devices
 };
 
