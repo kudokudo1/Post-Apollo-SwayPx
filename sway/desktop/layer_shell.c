@@ -21,6 +21,174 @@
 #include "sway/tree/arrange.h"
 #include "sway/tree/workspace.h"
 
+#ifdef SD_CI_NATIVE_SPATIAL_OBSERVE
+/* Isolated, inherited-FD fixture. No global, IPC command, placement, focus,
+ * seat, input or grouped-move capability. Only the fixture-created wl_client
+ * zero can acquire its exact root + role. This is not a production protocol. */
+#include <errno.h>
+#include <limits.h>
+#include <stdio.h>
+#include <sys/socket.h>
+#include <unistd.h>
+
+struct spatial_request {
+    uint32_t op, client, root, role;
+    uint64_t generation;
+};
+struct spatial_sample {
+    uint32_t status, revision;
+    uint64_t generation;
+    int32_t x, y, width, height, committed_width, committed_height;
+    char output[64];
+};
+static struct {
+    struct wl_client *clients[2];
+    struct wl_listener destroy[2];
+    struct wl_event_source *control;
+    struct sway_layer_surface *layer;
+    struct wl_resource *root, *role;
+    struct sway_output *output;
+    uint64_t generation;
+    uint32_t revision;
+} spatial_ci;
+
+static void spatial_ci_forget(struct sway_layer_surface *layer) {
+    if (layer && spatial_ci.layer == layer) {
+        spatial_ci.layer = NULL;
+        spatial_ci.root = NULL;
+        spatial_ci.role = NULL;
+        spatial_ci.output = NULL;
+    }
+}
+static void spatial_ci_client_gone(struct wl_listener *listener, void *data) {
+    (void)data;
+    for (size_t i = 0; i < 2; ++i) {
+        if (listener == &spatial_ci.destroy[i]) {
+            if (i == 0) spatial_ci_forget(spatial_ci.layer);
+            spatial_ci.clients[i] = NULL;
+            wl_list_remove(&listener->link);
+            return;
+        }
+    }
+}
+static struct sway_layer_surface *spatial_ci_lookup(struct wl_client *caller,
+        struct wl_resource *root_res, struct wl_resource *role_res) {
+    if (!caller || caller != spatial_ci.clients[0] || !root_res || !role_res ||
+            wl_resource_get_client(root_res) != caller ||
+            wl_resource_get_client(role_res) != caller ||
+            strcmp(wl_resource_get_class(root_res), "wl_surface") ||
+            strcmp(wl_resource_get_class(role_res), "zwlr_layer_surface_v1")) return NULL;
+    struct wlr_surface *root = wlr_surface_from_resource(root_res);
+    struct wlr_layer_surface_v1 *role = wlr_layer_surface_v1_try_from_wlr_surface(root);
+    struct sway_layer_surface *layer = role ? role->data : NULL;
+    if (!layer || role->resource != role_res || role->surface != root ||
+            layer->layer_surface != role || !root->mapped ||
+            !layer->output || !layer->output->wlr_output ||
+            !layer->output->wlr_output->enabled ||
+            role->output != layer->output->wlr_output ||
+            layer->desc.relative != &layer->tree->node ||
+            role->current.actual_width <= 0 || role->current.actual_height <= 0 ||
+            root->current.width <= 0 || root->current.height <= 0) return NULL;
+    return layer;
+}
+static struct spatial_sample spatial_ci_request(struct spatial_request request) {
+    struct spatial_sample result = {0};
+    if (request.client > 1 || !spatial_ci.clients[request.client]) return result;
+    struct wl_client *caller = spatial_ci.clients[request.client];
+    struct wl_resource *root = wl_client_get_object(caller, request.root);
+    struct wl_resource *role = wl_client_get_object(caller, request.role);
+    struct sway_layer_surface *layer = spatial_ci_lookup(caller, root, role);
+    if (!layer) return result;
+    if (request.op == 1) {
+        if (spatial_ci.layer || request.generation || spatial_ci.generation == UINT64_MAX)
+            return result;
+        spatial_ci.layer = layer;
+        spatial_ci.root = root;
+        spatial_ci.role = role;
+        spatial_ci.output = layer->output;
+        spatial_ci.generation++;
+        spatial_ci.revision = 0;
+    } else if (request.op != 2 || request.generation != spatial_ci.generation ||
+            layer != spatial_ci.layer || root != spatial_ci.root || role != spatial_ci.role) {
+        return result;
+    }
+    if (layer->output != spatial_ci.output || spatial_ci.revision == UINT32_MAX) {
+        spatial_ci_forget(layer);
+        return result;
+    }
+    int x, y;
+    const struct wlr_layer_surface_v1 *lr = layer->layer_surface;
+    if (!wlr_scene_node_coords(&layer->tree->node, &x, &y)) {
+        spatial_ci_forget(layer);
+        return result;
+    }
+    const char *output = layer->output->wlr_output->name;
+    if (!output || strlen(output) >= sizeof(result.output)) {
+        spatial_ci_forget(layer);
+        return result;
+    }
+    result.status = 1;
+    result.generation = spatial_ci.generation;
+    result.revision = ++spatial_ci.revision;
+    result.x = x;
+    result.y = y;
+    result.width = lr->current.actual_width;
+    result.height = lr->current.actual_height;
+    result.committed_width = lr->surface->current.width;
+    result.committed_height = lr->surface->current.height;
+    memcpy(result.output, output, strlen(output) + 1);
+    return result;
+}
+static int spatial_ci_control(int fd, uint32_t mask, void *data) {
+    (void)data;
+    if (mask & (WL_EVENT_HANGUP | WL_EVENT_ERROR)) {
+        wl_event_source_remove(spatial_ci.control);
+        spatial_ci.control = NULL;
+        close(fd);
+        return 0;
+    }
+    struct spatial_request request;
+    ssize_t bytes = recv(fd, &request, sizeof(request), MSG_TRUNC);
+    struct spatial_sample reply = {0};
+    if (bytes == (ssize_t)sizeof(request)) reply = spatial_ci_request(request);
+    if (bytes > 0) (void)send(fd, &reply, sizeof(reply), MSG_NOSIGNAL);
+    return 0;
+}
+static int spatial_ci_fd(const char *name) {
+    const char *value = getenv(name);
+    char *end = NULL;
+    if (!value || !*value) return -1;
+    errno = 0;
+    long fd = strtol(value, &end, 10);
+    if (errno || !end || *end || fd < 3 || fd > INT_MAX) return -1;
+    return (int)fd;
+}
+bool sway_ci_spatial_observe_init(struct wl_display *display) {
+    if (!getenv("SD_CI_NATIVE_SPATIAL") || strcmp(getenv("SD_CI_NATIVE_SPATIAL"), "1"))
+        return true;
+    if (!getenv("CI") || strcmp(getenv("CI"), "true") ||
+            !getenv("GITHUB_ACTIONS") || strcmp(getenv("GITHUB_ACTIONS"), "true"))
+        return false;
+    int control = spatial_ci_fd("SD_CI_SPATIAL_CONTROL");
+    int a = spatial_ci_fd("SD_CI_SPATIAL_OWNER"), b = spatial_ci_fd("SD_CI_SPATIAL_OTHER");
+    if (control < 0 || a < 0 || b < 0 || control == a || control == b || a == b) return false;
+    int socket_type = 0;
+    socklen_t len = sizeof(socket_type);
+    if (getsockopt(control, SOL_SOCKET, SO_TYPE, &socket_type, &len) ||
+            socket_type != SOCK_SEQPACKET) return false;
+    spatial_ci.clients[0] = wl_client_create(display, a);
+    spatial_ci.clients[1] = wl_client_create(display, b);
+    if (!spatial_ci.clients[0] || !spatial_ci.clients[1]) return false;
+    for (size_t i = 0; i < 2; ++i) {
+        spatial_ci.destroy[i].notify = spatial_ci_client_gone;
+        wl_client_add_destroy_listener(spatial_ci.clients[i], &spatial_ci.destroy[i]);
+    }
+    spatial_ci.control = wl_event_loop_add_fd(wl_display_get_event_loop(display),
+        control, WL_EVENT_READABLE, spatial_ci_control, NULL);
+    return spatial_ci.control != NULL;
+}
+#endif
+
 #ifdef SD_CI_PROJECTOR_GROUPED_ARRANGE
 /* Private test seam only. No Wayland global, IPC command, keybind, launch
  * contract or end-user setting. One prequalified fixture owner at a time. */
@@ -413,6 +581,9 @@ static void handle_node_destroy(struct wl_listener *listener, void *data) {
 	#ifdef SD_CI_PROJECTOR_GROUPED_ARRANGE
 	ci_projector_forget(layer);
 #endif
+	#ifdef SD_CI_NATIVE_SPATIAL_OBSERVE
+	spatial_ci_forget(layer);
+#endif
 	stage_director_layer_destroyed(layer);
 
 	// destroy the scene descriptor straight away if it exists, otherwise
@@ -527,6 +698,9 @@ static void handle_unmap(struct wl_listener *listener, void *data) {
 
 	#ifdef SD_CI_PROJECTOR_GROUPED_ARRANGE
 	ci_projector_forget(surface);
+#endif
+	#ifdef SD_CI_NATIVE_SPATIAL_OBSERVE
+	spatial_ci_forget(surface);
 #endif
 	stage_director_layer_unmapped(surface);
 

@@ -1,0 +1,60 @@
+name: Stage Director exact native spatial observation (isolated CI)
+on:
+  pull_request:
+    branches: [master]
+    paths:
+      - 'sway/desktop/layer_shell.c'
+      - 'sway/server.c'
+      - 'sway/meson.build'
+      - 'meson_options.txt'
+      - 'tests/stage_director/ci_native_spatial*'
+      - '.github/workflows/stage-director-native-spatial-observe.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native-read-only:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@v31
+        with:
+          extra_nix_config: |
+            max-jobs = 2
+            cores = 2
+      - name: Build ordinary and separately enabled native fixture
+        run: |
+          set -euo pipefail
+          prod="$(nix build .#swayfx-unwrapped-git --no-link --print-out-paths --show-trace | tail -n 1)"
+          ! grep -aFq 'SD_CI_NATIVE_SPATIAL' "$prod/bin/sway"
+          native="$(nix build --impure --expr '(import ./tests/stage_director/ci_native_spatial.nix).compositor' --no-link --print-out-paths --show-trace | tail -n 1)"
+          client="$(nix build --impure --expr '(import ./tests/stage_director/ci_native_spatial.nix).client' --no-link --print-out-paths --show-trace | tail -n 1)"
+          grep -aFq 'SD_CI_NATIVE_SPATIAL' "$native/bin/sway"
+          mesa="$(nix eval --raw --impure --expr 'let f = builtins.getFlake (toString ./.); in f.inputs.nixpkgs.legacyPackages.x86_64-linux.mesa.outPath')"
+          test -x "$native/bin/sway"
+          test -x "$client/bin/sd-native-spatial-client"
+          printf 'SD_NATIVE_SWAY=%s\nSD_NATIVE_CLIENT=%s\nSD_NATIVE_MESA=%s\n' "$native/bin/sway" "$client/bin/sd-native-spatial-client" "$mesa" >> "$GITHUB_ENV"
+      - name: Run two real layer clients on inherited private sockets
+        run: |
+          set -euo pipefail
+          test "$CI" = true && test "$GITHUB_ACTIONS" = true
+          test -n "$RUNNER_TEMP" && test -c /dev/udmabuf
+          test "$(stat -Lc '%u' /dev/udmabuf)" = 0
+          acl=""
+          cleanup() {
+            if [ -n "$acl" ]; then
+              sudo -n setfacl --restore="$acl"
+              rm -f "$acl"
+            fi
+          }
+          trap cleanup EXIT
+          if ! python3 -c 'import os; os.close(os.open("/dev/udmabuf",os.O_RDWR|os.O_CLOEXEC))'; then
+            ! getfacl -cp /dev/udmabuf | grep -Eq "^user:$(id -u):"
+            acl="$(mktemp "$RUNNER_TEMP/native-spatial-acl.XXXXXXXX")"
+            getfacl -p /dev/udmabuf > "$acl"
+            sudo -n setfacl -m "u:$(id -u):rw" /dev/udmabuf
+          fi
+          python3 -B tests/stage_director/ci_native_spatial_observe.py "$SD_NATIVE_SWAY" "$SD_NATIVE_CLIENT" "$SD_NATIVE_MESA"
