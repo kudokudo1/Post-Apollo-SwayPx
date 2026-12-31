@@ -282,6 +282,11 @@ static void handle_new_input(struct wl_listener *listener, void *data) {
 	input_device->wlr_device = device;
 	input_device->identifier = input_device_get_identifier(device);
 	pa_autoscroll_bind_pointer_lifetime(input, input_device);
+	if (device->type == WLR_INPUT_DEVICE_TABLET) {
+		(void)pa_autoscroll_lifetime_bind(&input->autoscroll_lifetime_issuer,
+			&input_device->autoscroll_lifetime, PA_LIFETIME_DEVICE);
+		input_device->tablet_mapping_generation = 1;
+	}
 	wl_list_insert(&input->devices, &input_device->link);
 
 	sway_log(SWAY_DEBUG, "adding device: '%s'",

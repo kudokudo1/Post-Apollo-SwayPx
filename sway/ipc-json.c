@@ -337,6 +337,8 @@ static void ipc_json_describe_wlr_output(struct wlr_output *wlr_output, json_obj
 static void ipc_json_describe_output(struct sway_output *output,
 		json_object *object) {
 	ipc_json_describe_wlr_output(output->wlr_output, object);
+	json_object_object_add(object, "post_apollo_output_generation",
+		json_object_new_uint64(output_autoscroll_lifetime_epoch(output)));
 }
 
 static void ipc_json_describe_enabled_output(struct sway_output *output,
@@ -1220,6 +1222,49 @@ static json_object *describe_libinput_device(struct libinput_device *device) {
 }
 #endif
 
+/* Explicit, per-seat applied mapping receipt. Unknown/default and
+ * multi-seat assignments are deliberately not published as verified. */
+static json_object *describe_tablet_mapping(struct sway_input_device *device) {
+	if (!device || device->is_virtual || device->wlr_device->type != WLR_INPUT_DEVICE_TABLET ||
+			device->tablet_mapping_generation == 0 || device->tablet_mapping_generation == UINT64_MAX) {
+		return NULL;
+	}
+	const uint64_t incarnation = pa_autoscroll_lifetime_epoch(&device->autoscroll_lifetime, PA_LIFETIME_DEVICE);
+	if (!incarnation) return NULL;
+	struct sway_seat *seat = NULL;
+	struct sway_seat_device *candidate = NULL, *current = NULL;
+	wl_list_for_each(seat, &server.input->seats, link) {
+		wl_list_for_each(current, &seat->devices, link) {
+			if (current->input_device != device) continue;
+			if (candidate) return NULL;
+			candidate = current;
+		}
+	}
+	if (!candidate) return NULL;
+	json_object *receipt = json_object_new_object();
+	if (candidate->tablet_mapping_kind == MAPPED_TO_OUTPUT) {
+		struct sway_output *output = output_by_name_or_id(candidate->tablet_mapping_output);
+		if (!output || !output->enabled || !candidate->tablet_mapping_output_epoch ||
+				output_autoscroll_lifetime_epoch(output) != candidate->tablet_mapping_output_epoch) {
+			json_object_put(receipt);
+			return NULL;
+		}
+		json_object_object_add(receipt, "kind", json_object_new_string("output"));
+		json_object_object_add(receipt, "output", json_object_new_string(candidate->tablet_mapping_output));
+	} else if (candidate->tablet_mapping_kind == MAPPED_TO_REGION) {
+		struct wlr_box box = candidate->tablet_mapping_region;
+		if (box.width <= 0 || box.height <= 0) { json_object_put(receipt); return NULL; }
+		json_object_object_add(receipt, "kind", json_object_new_string("region"));
+		json_object_object_add(receipt, "region", ipc_json_create_rect(&box));
+	} else {
+		json_object_put(receipt);
+		return NULL;
+	}
+	json_object_object_add(receipt, "incarnation", json_object_new_uint64(incarnation));
+	json_object_object_add(receipt, "generation", json_object_new_uint64(device->tablet_mapping_generation));
+	return receipt;
+}
+
 json_object *ipc_json_describe_input(struct sway_input_device *device) {
 	if (!(sway_assert(device, "Device must not be null"))) {
 		return NULL;
@@ -1234,6 +1279,9 @@ json_object *ipc_json_describe_input(struct sway_input_device *device) {
 	json_object_object_add(object, "type",
 		json_object_new_string(
 			input_device_get_type(device)));
+	if (device->wlr_device->type == WLR_INPUT_DEVICE_TABLET) {
+		json_object_object_add(object, "post_apollo_tablet_mapping", describe_tablet_mapping(device));
+	}
 
 	if (device->wlr_device->type == WLR_INPUT_DEVICE_KEYBOARD) {
 		struct wlr_keyboard *keyboard =

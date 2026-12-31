@@ -19,6 +19,8 @@ struct sway_input_device {
 	bool is_virtual;
 	/* Compositor-issued device lifetime only; never physical provenance. */
 	struct pa_autoscroll_lifetime_slot autoscroll_lifetime;
+	/* Effective tablet mapping transaction epoch; never an authorization. */
+	uint64_t tablet_mapping_generation;
 };
 
 struct sway_input_manager {
