@@ -36,4 +36,30 @@ jobs:
           set -euo pipefail
           compositor="$(nix build .#swayfx-unwrapped-git --no-link --print-out-paths --show-trace | tail -n 1)"
           mesa="$(nix eval --raw --impure --expr 'let f = builtins.getFlake (toString ./.); in f.inputs.nixpkgs.legacyPackages.x86_64-linux.mesa.outPath')"
+          # Same bounded CI-only udmabuf access/restore as the existing
+          # SwayPX cursor and Stage Director native witnesses.
+          test "$GITHUB_ACTIONS" = true && test "$CI" = true
+          test -c /dev/udmabuf && test "$(stat -Lc '%u' /dev/udmabuf)" = 0
+          snapshot=""
+          changed=0
+          cleanup() {
+            rc=$?
+            trap - EXIT
+            if [[ "$changed" == 1 ]]; then
+              sudo -n setfacl --restore="$snapshot" || rc=3
+              diff -u "$snapshot" <(getfacl -p /dev/udmabuf) || rc=3
+            fi
+            [[ -z "$snapshot" ]] || rm -f "$snapshot"
+            exit "$rc"
+          }
+          trap cleanup EXIT
+          if ! python3 -c 'import os; fd=os.open("/dev/udmabuf",os.O_RDWR|os.O_CLOEXEC);os.close(fd)' 2>/dev/null; then
+            command -v getfacl >/dev/null && command -v setfacl >/dev/null
+            if getfacl -cp /dev/udmabuf | grep -Eq "^user:$(id -u):"; then exit 2; fi
+            snapshot="$(mktemp "$RUNNER_TEMP/pa-mouse-udmabuf.XXXXXXXX")"
+            getfacl -p /dev/udmabuf > "$snapshot"
+            sudo -n setfacl -m "u:$(id -u):rw" /dev/udmabuf
+            changed=1
+            python3 -c 'import os; fd=os.open("/dev/udmabuf",os.O_RDWR|os.O_CLOEXEC);os.close(fd)'
+          fi
           python3 -B tests/post_apollo_mouse_learn_native.py "$compositor/bin/sway" "$mesa"
