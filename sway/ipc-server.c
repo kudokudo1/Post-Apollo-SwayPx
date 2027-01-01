@@ -19,6 +19,7 @@
 #include <wayland-server-core.h>
 #include <wlr/types/wlr_tablet_pad.h>
 #include <wlr/types/wlr_compositor.h>
+#include <wlr/types/wlr_cursor.h>
 #include <wlr/config.h>
 #if WLR_HAS_LIBINPUT_BACKEND
 #include <wlr/backend/libinput.h>
