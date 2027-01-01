@@ -182,7 +182,17 @@ if [[ -n "${STAGE_DIRECTOR_TEST_WATCH_LAYER_CLIENT:-}" ]]; then
   bash tests/stage_director/ci_real_watch_layer_smoke.sh "$runtime"
 fi
 
-kill -TERM "$child"
+if [[ "${TIMEW_XX_PHASE:-}" == save || "${TIMEW_XX_PHASE:-}" == restore ]]; then
+  python3 -B tests/timew/ci_timew_xx_identity.py "$runtime" "${socket##*/}"
+fi
+
+if [[ "${TIMEW_XX_BRAVE_PHASE:-}" == save || "${TIMEW_XX_BRAVE_PHASE:-}" == restore ]]; then
+  python3 -B tests/timew/ci_timew_xx_brave.py "$runtime" "${socket##*/}"
+fi
+
+if kill -0 "$child" 2>/dev/null; then
+  kill -TERM "$child"
+fi
 for _ in {1..40}; do
   if ! kill -0 "$child" 2>/dev/null; then
     break

@@ -1,3 +1,4 @@
+#include "sway/timew_session_identity.h"
 #include <assert.h>
 #include <scenefx/render/fx_renderer/fx_renderer.h>
 #include <stdbool.h>
@@ -140,6 +141,9 @@ static bool filter_global(const struct wl_client *client,
 		const struct wl_global *global, void *data) {
 	// This private adapter is dormant unless its internal owning seat
 	// authorizes an exact actor/producer selection in an experiment build.
+	if (timew_identity_global(global)) {
+		return timew_identity_peer(client);
+	}
 	if (sd_cord_wire_is_global(global)) {
 		return sd_cord_wire_selected_client(client);
 	}
@@ -288,6 +292,7 @@ bool server_init(struct sway_server *server) {
 #endif
 
 	wl_display_set_global_filter(server->wl_display, filter_global, NULL);
+	timew_identity_init(server->wl_display);
 	stage_director_weather_watch_protocol_init(server->wl_display);
 	/* Does not publish a Company global or select a client. */
 	stage_director_company_vector_protocol_init(server->wl_display);
@@ -755,6 +760,7 @@ bool server_init(struct sway_server *server) {
 }
 
 void server_fini(struct sway_server *server) {
+	timew_identity_finish();
 	stage_director_company_vector_protocol_finish();
 	stage_director_weather_watch_protocol_finish();
 	// remove listeners

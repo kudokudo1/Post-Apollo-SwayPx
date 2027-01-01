@@ -57,6 +57,8 @@ sway_sources = files(
 	'server.c',
 	'sway_text_node.c',
 	'swaynag.c',
+	'timew_session_identity.c',
+	'timew_session_identity_store.c',
 	'xdg_activation_v1.c',
 	'xdg_decoration.c',
 

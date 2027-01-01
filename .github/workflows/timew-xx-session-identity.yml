@@ -1,0 +1,68 @@
+name: SwayPX invisible XX window identity trial
+on:
+  pull_request:
+    paths:
+      - 'sway/timew_session_identity*'
+      - 'include/sway/timew_session_identity*'
+      - 'protocols/xx-session-management-v1.xml'
+      - 'sway/server.c'
+      - 'sway/ipc-json.c'
+      - 'sway/meson.build'
+      - 'protocols/meson.build'
+      - 'tests/timew/*timew_xx*'
+      - 'tests/timew/test_timew_session_identity_store.c'
+      - 'tests/stage_director/headless_sway_smoke.sh'
+      - '.github/workflows/timew-xx-session-identity.yml'
+permissions:
+  contents: read
+jobs:
+  store:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          cc -std=c11 -D_POSIX_C_SOURCE=200809L -Wall -Wextra -Werror -Iinclude sway/timew_session_identity_store.c tests/timew/test_timew_session_identity_store.c -o /tmp/timew-store
+          state="$(mktemp -d)"
+          /tmp/timew-store "$state"
+  native:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: cachix/install-nix-action@v31
+        with:
+          extra_nix_config: |
+            max-jobs = 2
+            cores = 2
+      - name: Native exact XX client fixture with persistent private state
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libwayland-dev libwayland-bin wayland-protocols
+          compositor="$(nix build .#swayfx-unwrapped-git --no-link --print-out-paths --show-trace | tail -n 1)"
+          mesa="$(nix eval --raw --impure --expr 'let f = builtins.getFlake (toString ./.); in f.inputs.nixpkgs.legacyPackages.x86_64-linux.mesa.outPath')"
+          build="$(mktemp -d "$RUNNER_TEMP/timew-xx-build.XXXXXXXX")"
+          state="$(mktemp -d "$RUNNER_TEMP/timew-xx-state.XXXXXXXX")"
+          xdg="$(pkg-config --variable=pkgdatadir wayland-protocols)/stable/xdg-shell/xdg-shell.xml"
+          wayland-scanner client-header "$xdg" "$build/xdg-shell-client-protocol.h"
+          wayland-scanner private-code "$xdg" "$build/xdg-shell-protocol.c"
+          wayland-scanner client-header protocols/xx-session-management-v1.xml "$build/xx-session-management-v1-client-protocol.h"
+          wayland-scanner private-code protocols/xx-session-management-v1.xml "$build/xx-session-management-v1-protocol.c"
+          cc -std=c11 -D_POSIX_C_SOURCE=200809L -I"$build" tests/timew/ci_timew_xx_client.c "$build/"*-protocol.c -lwayland-client -o "$build/client"
+          cp "$build/client" "$build/denied-client"
+          export TIMEW_XX_DENIED_CLIENT="$build/denied-client"
+          export STAGE_DIRECTOR_MESA_DIR="$mesa" STAGE_DIRECTOR_TEST_SWAYMSG="$compositor/bin/swaymsg"
+          export SWAYPX_TIMEW_XX_IDENTITY=1 SWAYPX_TIMEW_XX_STATE_DIR="$state" SWAYPX_TIMEW_XX_CLIENT_EXE="$build/client" SWAYPX_TIMEW_XX_APP_ID=pa-timew-xx-ci
+          TIMEW_XX_PHASE=save bash tests/stage_director/ci_udmabuf_smoke.sh "$compositor/bin/sway"
+          TIMEW_XX_PHASE=restore bash tests/stage_director/ci_udmabuf_smoke.sh "$compositor/bin/sway"
+          # Exact operator version, public official release digest, only hosted disposable machine.
+          unset TIMEW_XX_PHASE
+          package="$build/brave-browser_1.94.121_amd64.deb"
+          curl --fail --location --retry 2 --output "$package" 'https://github.com/brave/brave-browser/releases/download/v1.94.121/brave-browser_1.94.121_amd64.deb'
+          echo "21d7ac36b64a408dc598bb6ec3db84b07b2cbca854d26b28055a2fb5b94a2e77  $package" | sha256sum -c -
+          sudo apt-get install -y --no-install-recommends "$package"
+          test "$(dpkg-query -W -f='${Version}' brave-browser)" = 1.94.121
+          brave_state="$(mktemp -d "$RUNNER_TEMP/timew-xx-brave.XXXXXXXX")"
+          export SWAYPX_TIMEW_XX_STATE_DIR="$brave_state" SWAYPX_TIMEW_XX_CLIENT_EXE=/opt/brave.com/brave/brave SWAYPX_TIMEW_XX_APP_ID=brave-browser
+          TIMEW_XX_BRAVE_PHASE=save bash tests/stage_director/ci_udmabuf_smoke.sh "$compositor/bin/sway"
+          TIMEW_XX_BRAVE_PHASE=restore bash tests/stage_director/ci_udmabuf_smoke.sh "$compositor/bin/sway"
