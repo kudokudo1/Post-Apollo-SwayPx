@@ -60,7 +60,15 @@ jobs:
           package="$build/brave-browser_1.94.121_amd64.deb"
           curl --fail --location --retry 2 --output "$package" 'https://github.com/brave/brave-browser/releases/download/v1.94.121/brave-browser_1.94.121_amd64.deb'
           echo "21d7ac36b64a408dc598bb6ec3db84b07b2cbca854d26b28055a2fb5b94a2e77  $package" | sha256sum -c -
-          sudo apt-get install -y --no-install-recommends "$package"
+          # Brave's exact package requires its official update keyring, absent
+          # from the Ubuntu runner. Pin that dependency too; do not bypass
+          # package checks or the Chromium sandbox.
+          keyring="$build/brave-keyring_1.20-1.deb"
+          curl --fail --location --retry 2 --output "$keyring" 'https://brave-browser-apt-release.s3.brave.com/pool/main/b/brave-keyring/brave-keyring_1.20-1.deb'
+          echo "9ea8725ad4241e4d30bc31b0d5213c7ce24b1dcd5247875b2de1bcba8c4e9b00  $keyring" | sha256sum -c -
+          test "$(dpkg-deb -f "$keyring" Package)" = brave-keyring
+          test "$(dpkg-deb -f "$keyring" Version)" = 1.20
+          sudo apt-get install -y --no-install-recommends "$keyring" "$package"
           test "$(dpkg-query -W -f='${Version}' brave-browser)" = 1.94.121
           brave_state="$(mktemp -d "$RUNNER_TEMP/timew-xx-brave.XXXXXXXX")"
           export SWAYPX_TIMEW_XX_STATE_DIR="$brave_state" SWAYPX_TIMEW_XX_CLIENT_EXE=/opt/brave.com/brave/brave SWAYPX_TIMEW_XX_APP_ID=brave-browser

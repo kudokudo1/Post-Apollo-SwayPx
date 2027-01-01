@@ -48,7 +48,7 @@ lifecycle remain qualification questions, not assumptions.
 The focused CI builds the actual private compositor, drives an independent
 native XX client across two compositor boots and first-configure rekey,
 then uses the exact official Brave 1.94.121 package (pinned published
-SHA256) with an isolated synthetic profile and compositor-first restart.
+SHA256 and official keyring dependency 1.20 pinned to its published SHA256) with an isolated synthetic profile and compositor-first restart.
 No user profile, running desktop, live flags, browser modification or
 automatic Time Machine action. Only after qualified evidence and a
 separate explicit integration decision should TimeW consume the opaque
