@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Official exact Brave package, disposable profile, native XX without marker.
-Compositor-first restart, only opaque receipt sets; no browsing data read.
+Clean browser-owned Linux end-session before private compositor restart.
+Only opaque receipts; no browsing data read.
 """
 from collections import Counter
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -96,9 +97,17 @@ try:
     assert set(own_store())==set(rows),"mapped receipts not durable in compositor owner"
     if phase=="save":
         (root/"expected-brave").write_text(json.dumps(rows))
-        # Explicitly end ONLY the disposable compositor. Its normal teardown
-        # retires clients and keeps receipts; browser is not closed first.
-        subprocess.run([msg,"-s",str(ipc[0]),"-r","-t","command","exit"],timeout=5,capture_output=True)
+        # Chromium 152 intentionally does not automatically restore after a
+        # compositor-first crash, even with --restore-last-session. Its
+        # documented POSIX SIGTERM handler invokes chrome::SessionEnding,
+        # flushes the browser-owned session and exits without individually
+        # closing the windows. Signal ONLY our exact private browser process.
+        p.terminate()
+        clean_rc=p.wait(timeout=20)
+        assert clean_rc==0,f"private Brave end-session did not finish cleanly: rc={clean_rc}"
+        assert set(own_store())==set(rows),"native receipts revoked during browser end-session"
+        print("TIMEW_XX_BRAVE_CLEAN_END_SESSION_PASS two receipts retained")
+        # The existing outer harness now retires its private compositor.
     else:assert rows==expected,"Brave receipt set changed across private restart"
     print("TIMEW_XX_BRAVE_1_94_121_"+phase.upper()+"_PASS two invisible native receipts")
 finally:

@@ -48,7 +48,20 @@ lifecycle remain qualification questions, not assumptions.
 The focused CI builds the actual private compositor, drives an independent
 native XX client across two compositor boots and first-configure rekey,
 then uses the exact official Brave 1.94.121 package (pinned published
-SHA256 and official keyring dependency 1.20 pinned to its published SHA256) with an isolated synthetic profile and compositor-first restart.
+SHA256 and official keyring dependency 1.20 pinned to its published SHA256)
+with committed synthetic loopback pages and a clean Linux browser end-session
+before the private compositor restart. The earlier compositor-first trial
+proved two receipts on real Brave SAVE and both persisted in the owner, but
+Brave opened only one fresh window and sent no restore request after the
+crash. Chromium 152 explicitly blocks automatic post-crash session restore
+even with `--restore-last-session`; it handles Linux SIGTERM through
+`chrome::SessionEnding` to flush its own session and terminate. See:
+- https://github.com/chromium/chromium/blob/152.0.7977.83/chrome/common/chrome_switches.cc
+- https://github.com/chromium/chromium/blob/152.0.7977.83/chrome/browser/chrome_browser_main_posix.cc
+- https://github.com/chromium/chromium/blob/152.0.7977.83/chrome/browser/lifetime/application_lifetime_desktop.cc
+
+The private trial uses that browser-owned clean end-session route; no
+production logout ordering or browser flag is changed here.
 No user profile, running desktop, live flags, browser modification or
 automatic Time Machine action. Only after qualified evidence and a
 separate explicit integration decision should TimeW consume the opaque
