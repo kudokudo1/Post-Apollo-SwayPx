@@ -26,6 +26,7 @@
 #endif
 #include "sway/input/post_apollo_autoscroll_source.h"
 #include "sway/input/keyboard.h"
+#include "sway/ipc-server.h"
 #include "sway/input/tablet.h"
 #include "sway/layers.h"
 #include "sway/stage_director_news_pairing.h"
@@ -425,6 +426,8 @@ static void handle_pointer_button(struct wl_listener *listener, void *data) {
 			return;
 		}
 	}
+    ipc_pa_mouse_learn_observe(cursor->seat,&event->pointer->base,
+        PA_MOUSE_LEARN_POINTER,event->button,event->state==WL_POINTER_BUTTON_STATE_PRESSED);
 	dispatch_cursor_button(cursor, &event->pointer->base,
 			event->time_msec, event->button, event->state);
 }
