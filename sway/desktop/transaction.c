@@ -244,6 +244,16 @@ static void transaction_destroy(struct sway_transaction *transaction) {
 						con->animation_state.to_height,
 						&con->animation_state.animation);
 
+					// Hidden/unarranged views can be destroyed before receiving a
+					// positive scene size. The initial animation target is -1;
+					// there is no picture to collapse or fade in that case.
+					if (con->animation_state.from_width <= 0 ||
+							con->animation_state.from_height <= 0) {
+						finish_animation(&con->animation_state.animation);
+						close_anim_complete_callback(con);
+						break;
+					}
+
 					con->animation_state.animation.event = ANIMATION_EVENT_CLOSE;
 
 					if (get_animation_style(&con->animation_state.animation) == ANIMATION_STYLE_CRT) {
@@ -630,6 +640,14 @@ static void arrange_children(enum sway_container_layout layout, list_t *children
 
 static void _arrange_container(struct sway_container *con,
 		int width, int height, int x, int y, bool title_bar, int gaps) {
+	// A transient empty animation frame must not reach SceneFX rect,
+	// shadow, or buffer setters with a negative size. A later positive
+	// frame re-enables the container through the ordinary layout path.
+	if (width <= 0 || height <= 0) {
+		wlr_scene_node_set_enabled(&con->scene_tree->node, false);
+		return;
+	}
+
 	wlr_scene_node_set_position(&con->scene_tree->node, x, y);
 
 	// this container might have previously been in the scratchpad,
@@ -730,7 +748,7 @@ static void _arrange_container(struct sway_container *con,
 				.area = {
 					.x = border_width,
 					.y = border_width,
-					.width = width - 2 * border_width,
+					.width = MAX(0, width - 2 * border_width),
 					.height = border_top + corner_radius
 				}
 			});
@@ -750,7 +768,7 @@ static void _arrange_container(struct sway_container *con,
 				.area = {
 					.x = border_width,
 					.y = -1,
-					.width = width - 2 * border_width,
+					.width = MAX(0, width - 2 * border_width),
 					.height = border_bottom - border_width + corner_radius + 1,
 				}
 			});
@@ -766,8 +784,8 @@ static void _arrange_container(struct sway_container *con,
 		wlr_scene_node_set_position(&con->border.right->node,
 			width - border_right, border_top + vert_border_offset);
 
-		int content_width = width - border_left - border_right;
-		int content_height = height - border_top - border_bottom;
+		int content_width = MAX(0, width - border_left - border_right);
+		int content_height = MAX(0, height - border_top - border_bottom);
 
 		// only make sure to clip the content if there is content to clip
 		if (!wl_list_empty(&con->view->content_tree->children)) {
