@@ -625,6 +625,10 @@ static void handle_key_event(struct sway_keyboard *keyboard,
 static void handle_keyboard_key(struct wl_listener *listener, void *data) {
 	struct sway_keyboard *keyboard =
 		wl_container_of(listener, keyboard, keyboard_key);
+    struct wlr_keyboard_key_event *event=data;
+    ipc_pa_mouse_learn_observe(keyboard->seat_device->sway_seat,
+        keyboard->seat_device->input_device->wlr_device, PA_MOUSE_LEARN_KEYBOARD, event->keycode,
+        event->state==WL_KEYBOARD_KEY_STATE_PRESSED);
 #ifdef SD_AUTOSCROLL_TEST_SESSION
 	pa_os_test_key(keyboard,data);
 #endif

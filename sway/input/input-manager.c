@@ -253,6 +253,7 @@ static void handle_device_destroy(struct wl_listener *listener, void *data) {
 	}
 #endif
 	ipc_pa_pad_device_removed(input_device);
+	ipc_pa_mouse_learn_removed(input_device);
 	pa_autoscroll_lifetime_revoke(&input_device->autoscroll_lifetime);
 
 	struct sway_seat *seat = NULL;
@@ -283,6 +284,10 @@ static void handle_new_input(struct wl_listener *listener, void *data) {
 	input_device->wlr_device = device;
 	input_device->identifier = input_device_get_identifier(device);
 	pa_autoscroll_bind_pointer_lifetime(input, input_device);
+	if (device->type == WLR_INPUT_DEVICE_KEYBOARD) {
+		(void)pa_autoscroll_lifetime_bind(&input->autoscroll_lifetime_issuer,
+			&input_device->autoscroll_lifetime, PA_LIFETIME_DEVICE);
+	}
 	if (device->type == WLR_INPUT_DEVICE_TABLET || device->type == WLR_INPUT_DEVICE_TABLET_PAD) {
 		(void)pa_autoscroll_lifetime_bind(&input->autoscroll_lifetime_issuer,
 			&input_device->autoscroll_lifetime, PA_LIFETIME_DEVICE);

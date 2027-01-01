@@ -1,4 +1,7 @@
 // See https://i3wm.org/docs/ipc.html for protocol information
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
 #include <linux/input-event-codes.h>
 #include <assert.h>
 #include <errno.h>
@@ -15,6 +18,13 @@
 #include <unistd.h>
 #include <wayland-server-core.h>
 #include <wlr/types/wlr_tablet_pad.h>
+#include <wlr/types/wlr_compositor.h>
+#include <wlr/config.h>
+#if WLR_HAS_LIBINPUT_BACKEND
+#include <wlr/backend/libinput.h>
+#endif
+#include "sway/input/cursor.h"
+#include "sway/stage_director_process_evidence.h"
 #include "sway/commands.h"
 #include "sway/config.h"
 #include "sway/desktop/transaction.h"
@@ -193,6 +203,167 @@ reply:;
 	json_object *r=json_object_new_object();json_object_object_add(r,"success",json_object_new_boolean(success));
 	if(success)json_object_object_add(r,"generation",json_object_new_uint64(pa_pad_generation));
 	const char *msg=json_object_to_json_string(r);ipc_send_reply(client,IPC_PA_PAD_PROFILE,msg,strlen(msg));json_object_put(r);
+}
+
+/* One explicitly requested, foreground-scoped, read-only control receipt.
+ * Unlike a global event subscription, the private owner gets at most one
+ * admitted code. Normal Wayland forwarding is never modified. */
+static struct {
+    struct ipc_client *owner;
+    struct wl_event_source *timer;
+    struct wl_listener surface_destroy;
+    struct wlr_surface *surface;
+    struct sway_seat *seat;
+    struct stage_director_process_identity child,parent;
+    uint64_t incarnation;
+} pa_mouse_learn;
+
+bool ipc_pa_mouse_learn_eligible(struct sway_input_device *device) {
+#if WLR_HAS_LIBINPUT_BACKEND
+    if(!device||device->is_virtual||!device->wlr_device||
+        !wlr_input_device_is_libinput(device->wlr_device))return false;
+    enum wlr_input_device_type type=device->wlr_device->type;
+    if(type!=WLR_INPUT_DEVICE_POINTER&&type!=WLR_INPUT_DEVICE_KEYBOARD)return false;
+    if(!pa_autoscroll_lifetime_epoch(&device->autoscroll_lifetime,PA_LIFETIME_DEVICE))return false;
+    struct libinput_device *ld=wlr_libinput_get_device_handle(device->wlr_device);
+    if(!ld)return false;
+    if(type==WLR_INPUT_DEVICE_POINTER)return true;
+    /* A standalone keyboard is not a mouse's express-key endpoint. */
+    struct libinput_device_group *group=libinput_device_get_device_group(ld);
+    struct sway_input_device *it=NULL;
+    if(!group||!server.input)return false;
+    wl_list_for_each(it,&server.input->devices,link){
+        if(it->is_virtual||!it->wlr_device||it->wlr_device->type!=WLR_INPUT_DEVICE_POINTER||
+            !wlr_input_device_is_libinput(it->wlr_device))continue;
+        struct libinput_device *other=wlr_libinput_get_device_handle(it->wlr_device);
+        if(other&&libinput_device_get_device_group(other)==group)return true;
+    }
+#endif
+    return false;
+}
+static void pa_mouse_learn_clear(void){
+    if(pa_mouse_learn.surface){wl_list_remove(&pa_mouse_learn.surface_destroy.link);pa_mouse_learn.surface=NULL;}
+    if(pa_mouse_learn.timer){wl_event_source_remove(pa_mouse_learn.timer);pa_mouse_learn.timer=NULL;}
+    pa_mouse_learn.owner=NULL;pa_mouse_learn.seat=NULL;pa_mouse_learn.incarnation=0;
+}
+static void pa_mouse_learn_finish(const char *result,enum pa_mouse_learn_kind kind,uint32_t code){
+    struct ipc_client *owner=pa_mouse_learn.owner;
+    uint64_t incarnation=pa_mouse_learn.incarnation;
+    pa_mouse_learn_clear();
+    if(!owner)return;
+    json_object *obj=json_object_new_object();
+    json_object_object_add(obj,"version",json_object_new_int(1));
+    json_object_object_add(obj,"event",json_object_new_string(result));
+    json_object_object_add(obj,"incarnation",json_object_new_uint64(incarnation));
+    if(strcmp(result,"learned")==0){
+        json_object_object_add(obj,"kind",json_object_new_string(kind==PA_MOUSE_LEARN_POINTER?"pointer":"keyboard"));
+        json_object_object_add(obj,"code",json_object_new_int64(code));
+    }
+    const char *msg=json_object_to_json_string(obj);
+    ipc_send_reply(owner,IPC_EVENT_PA_MOUSE_LEARN,msg,strlen(msg));json_object_put(obj);
+}
+static int pa_mouse_learn_timeout(void *data){(void)data;pa_mouse_learn_finish("expired",0,0);return 0;}
+static void pa_mouse_surface_destroyed(struct wl_listener *listener,void *data){
+    (void)listener;(void)data;pa_mouse_learn_finish("revoked",0,0);
+}
+void ipc_pa_mouse_learn_removed(struct sway_input_device *device){
+    if(pa_mouse_learn.owner&&device&&pa_mouse_learn.incarnation==
+        pa_autoscroll_lifetime_epoch(&device->autoscroll_lifetime,PA_LIFETIME_DEVICE))
+        pa_mouse_learn_finish("revoked",0,0);
+}
+static bool pa_mouse_identity_same(struct stage_director_process_identity a,struct stage_director_process_identity b){
+    return a.pid==b.pid&&a.parent_pid==b.parent_pid&&a.uid==b.uid&&a.start_time_ticks==b.start_time_ticks&&a.start_time_ticks;
+}
+static bool pa_mouse_learn_identity(struct ipc_client *client,struct wlr_surface *surface,
+        struct stage_director_process_identity *child,struct stage_director_process_identity *parent){
+    if(!client||!surface||!surface->resource||!surface->mapped)return false;
+    struct ucred cred={0};socklen_t len=sizeof(cred);
+    if(getsockopt(client->fd,SOL_SOCKET,SO_PEERCRED,&cred,&len)||len!=sizeof(cred)||cred.pid<=0)return false;
+    pid_t p=-1;uid_t u=(uid_t)-1;
+    wl_client_get_credentials(wl_resource_get_client(surface->resource),&p,&u,NULL);
+    if(p<=0||p==cred.pid||u!=cred.uid||u!=getuid())return false;
+    struct stage_director_process_identity first={0},second={0},again={0},check={0};
+    if(!stage_director_read_linux_process(cred.pid,&first,NULL)||!stage_director_read_linux_process(p,&second,NULL)||
+        first.parent_pid!=p||first.uid!=u||second.uid!=u||first.start_time_ticks<second.start_time_ticks||
+        !stage_director_read_linux_process(cred.pid,&again,NULL)||!stage_director_read_linux_process(p,&check,NULL)||
+        !pa_mouse_identity_same(first,again)||!pa_mouse_identity_same(second,check))return false;
+    *child=first;*parent=second;return true;
+}
+void ipc_pa_mouse_learn_observe(struct sway_seat *seat,struct wlr_input_device *wlr,
+        enum pa_mouse_learn_kind kind,uint32_t code,bool pressed){
+    if(!pa_mouse_learn.owner||!pressed||!wlr||!server.input)return;
+    struct sway_input_device *device=NULL,*it=NULL;
+    wl_list_for_each(it,&server.input->devices,link)if(it->wlr_device==wlr){device=it;break;}
+    if(!device)return;
+    uint64_t epoch=pa_autoscroll_lifetime_epoch(&device->autoscroll_lifetime,PA_LIFETIME_DEVICE);
+    if(epoch!=pa_mouse_learn.incarnation)return;
+    bool focus=seat&&seat==pa_mouse_learn.seat&&!server.session_lock.lock&&seat->wlr_seat&&
+        seat->wlr_seat->keyboard_state.focused_surface==pa_mouse_learn.surface&&seat_is_input_allowed(seat,pa_mouse_learn.surface);
+    if(focus&&kind==PA_MOUSE_LEARN_POINTER&&(!seat->cursor||!seat->cursor->cursor))focus=false;
+    if(focus&&kind==PA_MOUSE_LEARN_POINTER){
+        struct wlr_surface *hit=NULL;double x=0,y=0;
+        node_at_coords(seat,seat->cursor->cursor->x,seat->cursor->cursor->y,&hit,&x,&y);
+        focus=hit==pa_mouse_learn.surface;
+    }
+    struct stage_director_process_identity child={0},parent={0};
+    if(!focus||!pa_mouse_learn_identity(pa_mouse_learn.owner,pa_mouse_learn.surface,&child,&parent)||
+        !pa_mouse_identity_same(child,pa_mouse_learn.child)||!pa_mouse_identity_same(parent,pa_mouse_learn.parent)){
+        pa_mouse_learn_finish("revoked",0,0);return;
+    }
+    bool supported=false;
+#if WLR_HAS_LIBINPUT_BACKEND
+    if(ipc_pa_mouse_learn_eligible(device)&&pa_mouse_learn_code(kind,code)){
+        struct libinput_device *ld=wlr_libinput_get_device_handle(device->wlr_device);
+        supported=kind==PA_MOUSE_LEARN_POINTER?libinput_device_pointer_has_button(ld,code)==1:
+            libinput_device_keyboard_has_key(ld,code)==1;
+    }
+#endif
+    if(pa_mouse_learn_event(pa_mouse_learn.incarnation,epoch,ipc_pa_mouse_learn_eligible(device),focus,pressed,kind,code,supported))
+        pa_mouse_learn_finish("learned",kind,code);
+}
+static void pa_mouse_learn_command(struct ipc_client *client,const char *buf,uint32_t length){
+    bool success=false;uint64_t epoch=0;
+    json_object *obj=NULL,*op,*id,*inc;
+    if(!length||length>1024)goto reply;
+    json_tokener *tok=json_tokener_new();if(!tok)goto reply;
+    obj=json_tokener_parse_ex(tok,buf,length);
+    bool exact=json_tokener_get_error(tok)==json_tokener_success&&json_tokener_get_parse_end(tok)==length;
+    json_tokener_free(tok);
+    if(!exact||!obj||!json_object_is_type(obj,json_type_object)||!pa_pad_get(obj,"op",json_type_string,&op))goto reply;
+    const char *operation=json_object_get_string(op);
+    if(strlen(operation)!=(size_t)json_object_get_string_len(op))goto reply;
+    if(strcmp(operation,"cancel")==0&&json_object_object_length(obj)==1&&pa_mouse_learn.owner==client){
+        pa_mouse_learn_clear();success=true;goto reply;
+    }
+    if(strcmp(operation,"learn")!=0||json_object_object_length(obj)!=3||pa_mouse_learn.owner||
+        !pa_pad_get(obj,"device",json_type_string,&id)||!pa_pad_get(obj,"incarnation",json_type_int,&inc))goto reply;
+    const char *name=json_object_get_string(id);
+    if(!name||strlen(name)>160||strlen(name)!=(size_t)json_object_get_string_len(id))goto reply;
+    epoch=json_object_get_uint64(inc);if(!epoch||!server.input)goto reply;
+    struct sway_input_device *found=NULL,*it=NULL;
+    wl_list_for_each(it,&server.input->devices,link){
+        if(strcmp(it->identifier,name)!=0)continue;
+        if(found)goto reply;
+        found=it;
+    }
+    if(!ipc_pa_mouse_learn_eligible(found)||epoch!=pa_autoscroll_lifetime_epoch(&found->autoscroll_lifetime,PA_LIFETIME_DEVICE))goto reply;
+    struct sway_seat *seat=input_manager_current_seat();
+    if(!seat||!seat->wlr_seat||server.session_lock.lock)goto reply;
+    struct wlr_surface *surface=seat->wlr_seat->keyboard_state.focused_surface;
+    if(!surface||!seat_is_input_allowed(seat,surface)||
+        !pa_mouse_learn_identity(client,surface,&pa_mouse_learn.child,&pa_mouse_learn.parent))goto reply;
+    pa_mouse_learn.timer=wl_event_loop_add_timer(server.wl_event_loop,pa_mouse_learn_timeout,NULL);
+    if(!pa_mouse_learn.timer)goto reply;
+    if(wl_event_source_timer_update(pa_mouse_learn.timer,10000)<0){pa_mouse_learn_clear();goto reply;}
+    pa_mouse_learn.owner=client;pa_mouse_learn.seat=seat;pa_mouse_learn.surface=surface;pa_mouse_learn.incarnation=epoch;
+    pa_mouse_learn.surface_destroy.notify=pa_mouse_surface_destroyed;
+    wl_signal_add(&surface->events.destroy,&pa_mouse_learn.surface_destroy);
+    success=true;
+reply:
+    if(obj)json_object_put(obj);
+    json_object *r=json_object_new_object();json_object_object_add(r,"success",json_object_new_boolean(success));
+    if(success&&epoch)json_object_object_add(r,"incarnation",json_object_new_uint64(epoch));
+    const char *msg=json_object_to_json_string(r);ipc_send_reply(client,IPC_PA_MOUSE_LEARN,msg,strlen(msg));json_object_put(r);
 }
 
 static void handle_display_destroy(struct wl_listener *listener, void *data) {
@@ -697,6 +868,7 @@ void ipc_client_disconnect(struct ipc_client *client) {
 	}
 
 	if(pa_pad_owner==client)pa_pad_clear();
+	if(pa_mouse_learn.owner==client)pa_mouse_learn_clear();
 	shutdown(client->fd, SHUT_RDWR);
 
 	sway_log(SWAY_INFO, "IPC Client %d disconnected", client->fd);
@@ -748,6 +920,7 @@ void ipc_client_handle_command(struct ipc_client *client, uint32_t payload_lengt
 	}
 
 	if(payload_type==IPC_PA_PAD_PROFILE&&payload_length>16384){ipc_client_disconnect(client);return;}
+	if(payload_type==IPC_PA_MOUSE_LEARN&&payload_length>1024){ipc_client_disconnect(client);return;}
 	char *buf = malloc(payload_length + 1);
 	if (!buf) {
 		sway_log_errno(SWAY_INFO, "Unable to allocate IPC payload");
@@ -769,6 +942,7 @@ void ipc_client_handle_command(struct ipc_client *client, uint32_t payload_lengt
 
 	switch (payload_type) {
 	case IPC_PA_PAD_PROFILE: pa_pad_profile(client,buf,payload_length);goto exit_cleanup;
+	case IPC_PA_MOUSE_LEARN: pa_mouse_learn_command(client,buf,payload_length);goto exit_cleanup;
 	case IPC_COMMAND:
 	{
 		char *line = strtok(buf, "\n");

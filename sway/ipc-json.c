@@ -15,6 +15,7 @@
 #include "log.h"
 #include "sway/config.h"
 #include "sway/ipc-json.h"
+#include "sway/ipc-server.h"
 #include "sway/scene_descriptor.h"
 #include "sway/server.h"
 #include "sway/tree/container.h"
@@ -1304,6 +1305,12 @@ json_object *ipc_json_describe_input(struct sway_input_device *device) {
 	json_object_object_add(object, "type",
 		json_object_new_string(
 			input_device_get_type(device)));
+    if (ipc_pa_mouse_learn_eligible(device)) {
+        json_object *learn=json_object_new_object();
+        json_object_object_add(learn,"incarnation",json_object_new_uint64(
+            pa_autoscroll_lifetime_epoch(&device->autoscroll_lifetime,PA_LIFETIME_DEVICE)));
+        json_object_object_add(object,"post_apollo_mouse_learn",learn);
+    }
 	if (device->wlr_device->type == WLR_INPUT_DEVICE_TABLET) {
 		json_object_object_add(object, "post_apollo_tablet_mapping", describe_tablet_mapping(device));
 	}
