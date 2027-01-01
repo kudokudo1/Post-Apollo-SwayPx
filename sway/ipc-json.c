@@ -1,3 +1,4 @@
+#include "sway/timew_session_identity.h"
 #include <ctype.h>
 #include <float.h>
 #include <json.h>
@@ -698,6 +699,11 @@ static void ipc_json_describe_view(struct sway_container *c, json_object *object
 	json_object_object_add(object, "allow_tearing", json_object_new_boolean(view_can_tear(c->view)));
 
 	json_object_object_add(object, "shell", json_object_new_string(view_get_shell(c->view)));
+	if (c->view->type == SWAY_VIEW_XDG_SHELL && c->view->surface && !c->node.destroying) {
+		const char *identity = timew_identity_observe(c->view->wlr_xdg_toplevel);
+		if (identity) json_object_object_add(object, "post_apollo_durable_window_identity",
+				json_object_new_string(identity));
+	}
 
 	json_object_object_add(object, "inhibit_idle",
 		json_object_new_boolean(view_inhibit_idle(c->view)));
