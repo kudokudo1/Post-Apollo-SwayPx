@@ -1,0 +1,39 @@
+name: SwayPX TimeW same-session mapped-window lifetime
+on:
+  pull_request:
+    paths:
+      - 'sway/ipc-json.c'
+      - 'sway/tree/container.c'
+      - 'tests/timew/*same_session_window_lifetime*'
+      - 'tests/stage_director/headless_sway_smoke.sh'
+      - '.github/workflows/timew-same-session-window-lifetime.yml'
+permissions:
+  contents: read
+jobs:
+  source:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -B tests/timew/test_same_session_window_lifetime_source.py
+      - run: |
+          cc -std=c11 -Wall -Wextra -Werror -Iinclude sway/input/post_apollo_autoscroll_lifetime.c tests/post_apollo_autoscroll_lifetime_test.c -o /tmp/pa-lifetime
+          /tmp/pa-lifetime
+  native:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@v31
+        with:
+          extra_nix_config: |
+            max-jobs = 2
+            cores = 2
+      - name: Build exact compositor and run existing guarded private native fixture
+        run: |
+          set -euo pipefail
+          compositor="$(nix build .#swayfx-unwrapped-git --no-link --print-out-paths --show-trace | tail -n 1)"
+          mesa="$(nix eval --raw --impure --expr 'let f = builtins.getFlake (toString ./.); in f.inputs.nixpkgs.legacyPackages.x86_64-linux.mesa.outPath')"
+          foot="$(nix build --impure --expr '(builtins.getFlake (toString ./.)).inputs.nixpkgs.legacyPackages.x86_64-linux.foot' --no-link --print-out-paths | tail -n 1)"
+          STAGE_DIRECTOR_MESA_DIR="$mesa" STAGE_DIRECTOR_TEST_FOOT="$foot/bin/foot" STAGE_DIRECTOR_TEST_SWAYMSG="$compositor/bin/swaymsg" TIMEW_CI_SAME_SESSION_WINDOW_LIFETIME=1 bash tests/stage_director/ci_udmabuf_smoke.sh "$compositor/bin/sway"

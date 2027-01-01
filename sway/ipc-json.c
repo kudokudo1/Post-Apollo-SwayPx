@@ -862,6 +862,18 @@ static void ipc_json_describe_container(struct sway_container *c, json_object *o
 
 	if (c->view) {
 		ipc_json_describe_view(c, object);
+		/* Read-only mapped-container lifetime for ordinary local TimeW
+		 * identity correlation. The compositor owns the epoch, invalidated
+		 * on unmap/destroy. No durable browser identity or authorization.
+		 * Refuse IDs which cannot roundtrip the existing signed IPC id
+		 * field (the two upper IDs are reserved by scratchpad nodes). */
+		const uint64_t lifetime =
+			container_autoscroll_target_lifetime_epoch(c);
+		if (lifetime != 0 && c->node.id > 0 &&
+				c->node.id < (size_t)i3_scratch_id) {
+			json_object_object_add(object, "post_apollo_window_lifetime",
+				json_object_new_uint64(lifetime));
+		}
 	}
 }
 

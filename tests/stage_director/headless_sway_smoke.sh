@@ -159,7 +159,9 @@ fi
 echo "Stage Director headless compositor initialized a Wayland socket: ${socket##*/}"
 echo "Headless startup alone does not prove NEWS clip/input/popup rendering."
 
-if [[ -n "${STAGE_DIRECTOR_TEST_FOOT:-}" ]]; then
+if [[ "${TIMEW_CI_SAME_SESSION_WINDOW_LIFETIME:-}" == 1 ]]; then
+  python3 -B tests/timew/ci_same_session_window_lifetime.py "$runtime" "${socket##*/}"
+elif [[ -n "${STAGE_DIRECTOR_TEST_FOOT:-}" ]]; then
   bash tests/stage_director/ci_native_news_actor_smoke.sh \
     "$runtime" "${socket##*/}"
 fi
