@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <json.h>
 #include "sway/commands.h"
+#include "sway/stage_director_crt_tile.h"
 #include "sway/config.h"
 #include "sway/criteria.h"
 #include "sway/input/input-manager.h"
@@ -160,6 +161,7 @@ static const struct cmd_handler command_handlers[] = {
 	{ "splith", cmd_splith },
 	{ "splitt", cmd_splitt },
 	{ "splitv", cmd_splitv },
+	{ "stage_director_crt", cmd_stage_director_crt },
 	{ "stage_director_social", cmd_stage_director_social },
 	{ "sticky", cmd_sticky },
 	{ "swap", cmd_swap },
@@ -226,6 +228,31 @@ static void set_config_node(struct sway_node *node, bool node_overridden) {
 	case N_OUTPUT:
 		break;
 	}
+}
+
+/* Geometry commands address a CRT's native outer tile, not either
+ * embedded XDG leaf. Other commands (focus, kill, input) retain their
+ * ordinary exact view semantics. */
+static bool crt_layout_command(sway_cmd *command) {
+	return command == cmd_move || command == cmd_resize ||
+		command == cmd_split || command == cmd_splith ||
+		command == cmd_splitv || command == cmd_splitt ||
+		command == cmd_layout || command == cmd_floating ||
+		command == cmd_fullscreen;
+}
+
+static struct sway_container *resolve_crt_layout_unit(
+		const struct cmd_handler *handler) {
+	struct sway_container *con = config->handler_context.container;
+	if (!crt_layout_command(handler->handle)) {
+		return con;
+	}
+	struct sway_container *unit = stage_director_crt_unit(con);
+	if (unit && unit != con) {
+		config->handler_context.container = unit;
+		config->handler_context.node = &unit->node;
+	}
+	return unit;
 }
 
 list_t *execute_command(char *_exec, struct sway_seat *seat,
@@ -318,6 +345,7 @@ list_t *execute_command(char *_exec, struct sway_seat *seat,
 				set_config_node(seat_get_focus_inactive(seat, &root->node),
 						false);
 			}
+			resolve_crt_layout_unit(handler);
 			struct cmd_results *res = handler->handle(argc-1, argv+1);
 			list_add(res_list, res);
 			if (res->status == CMD_INVALID) {
@@ -332,6 +360,20 @@ list_t *execute_command(char *_exec, struct sway_seat *seat,
 			for (int i = 0; i < containers->length; ++i) {
 				struct sway_container *container = containers->items[i];
 				set_config_node(&container->node, true);
+				struct sway_container *unit = resolve_crt_layout_unit(handler);
+				bool duplicate = false;
+				if (crt_layout_command(handler->handle) &&
+						stage_director_crt_is_unit(unit)) {
+					for (int j = 0; j < i; ++j) {
+						if (stage_director_crt_unit(containers->items[j]) == unit) {
+							duplicate = true;
+							break;
+						}
+					}
+				}
+				if (duplicate) {
+					continue;
+				}
 				struct cmd_results *res = handler->handle(argc-1, argv+1);
 				if (res->status == CMD_SUCCESS) {
 					free_cmd_results(res);

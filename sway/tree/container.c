@@ -1,3 +1,4 @@
+#include "sway/stage_director_crt_tile.h"
 #include <assert.h>
 #include <drm_fourcc.h>
 #include <stdint.h>
@@ -611,6 +612,7 @@ uint64_t container_autoscroll_target_lifetime_epoch(
 }
 
 void container_begin_destroy(struct sway_container *con) {
+	stage_director_crt_container_lost(con);
 	/* Invalidate immediately on view unmap/destroy, before emitting the
 	 * node destroy signal or adjusting any focus/fullscreen state. */
 	pa_autoscroll_lifetime_revoke(&con->autoscroll_target_lifetime);
@@ -1570,6 +1572,10 @@ void container_add_sibling(struct sway_container *fixed,
 
 void container_add_child(struct sway_container *parent,
 		struct sway_container *child) {
+	if (stage_director_crt_is_unit(parent)) {
+		if (stage_director_crt_unit(child)!=parent)container_add_sibling(parent,child,true);
+		return;
+	}
 	if (child->pending.workspace) {
 		container_detach(child);
 	}
@@ -1841,7 +1847,7 @@ int container_squash(struct sway_container *con) {
 	struct sway_container *child = con->pending.children->items[0];
 	int idx = container_sibling_index(con);
 	int change = 0;
-	if (container_is_squashable(con, child)) {
+	if (!stage_director_crt_is_unit(child) && container_is_squashable(con, child)) {
 		// con and child are a redundant H/V pair. Destroy them.
 		while (child->pending.children->length) {
 			struct sway_container *current = child->pending.children->items[0];

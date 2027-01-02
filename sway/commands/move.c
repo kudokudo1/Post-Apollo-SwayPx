@@ -7,6 +7,7 @@
 #include <wlr/types/wlr_output.h>
 #include <wlr/types/wlr_output_layout.h>
 #include "sway/commands.h"
+#include "sway/stage_director_crt_tile.h"
 #include "sway/input/cursor.h"
 #include "sway/input/seat.h"
 #include "sway/ipc-server.h"
@@ -112,7 +113,8 @@ static void workspace_focus_fullscreen(struct sway_workspace *workspace) {
 static void container_move_to_container_from_direction(
 		struct sway_container *container, struct sway_container *destination,
 		enum wlr_direction move_dir) {
-	if (destination->view) {
+	destination=stage_director_crt_unit(destination);
+	if (destination->view || stage_director_crt_is_unit(destination)) {
 		if (destination->pending.parent == container->pending.parent &&
 				destination->pending.workspace == container->pending.workspace) {
 			sway_log(SWAY_DEBUG, "Swapping siblings");
@@ -220,7 +222,8 @@ static void container_move_to_workspace(struct sway_container *container,
 		}
 	} else {
 		container_detach(container);
-		if (workspace_is_empty(workspace) && container->pending.children) {
+		if (workspace_is_empty(workspace) && container->pending.children &&
+				!stage_director_crt_is_unit(container)) {
 			workspace_unwrap_children(workspace, container);
 			container_reap_empty(container);
 		} else {
@@ -240,6 +243,7 @@ static void container_move_to_workspace(struct sway_container *container,
 
 static void container_move_to_container(struct sway_container *container,
 		struct sway_container *destination) {
+	destination=stage_director_crt_unit(destination);
 	if (container == destination
 			|| container_has_ancestor(destination, container)) {
 		return;
@@ -254,7 +258,7 @@ static void container_move_to_container(struct sway_container *container,
 	container->pending.width = container->pending.height = 0;
 	container->width_fraction = container->height_fraction = 0;
 
-	if (destination->view) {
+	if (destination->view || stage_director_crt_is_unit(destination)) {
 		container_add_sibling(destination, container, 1);
 	} else {
 		container_add_child(destination, container);

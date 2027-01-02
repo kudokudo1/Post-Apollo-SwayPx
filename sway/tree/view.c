@@ -29,6 +29,7 @@
 #include "sway/input/seat.h"
 #include "sway/scene_descriptor.h"
 #include "sway/stage_director_social_native.h"
+#include "sway/stage_director_crt_tile.h"
 #include "sway/stage_director.h"
 #ifdef SD_STAGE_DIRECTOR_CI_SCENE_PROBE
 #include "sway/stage_director_ci_scene_probe.h"
@@ -123,6 +124,7 @@ err:
 }
 
 void view_destroy(struct sway_view *view) {
+	stage_director_crt_view_lost(view);
 	stage_director_social_native_view_lost(view);
 	if (!sway_assert(view->surface == NULL, "Tried to free mapped view")) {
 		return;
@@ -947,6 +949,7 @@ void view_map(struct sway_view *view, struct wlr_surface *wlr_surface,
 	} else
 #endif
 	if (target_sibling) {
+		target_sibling=stage_director_crt_unit(target_sibling);
 		container_add_sibling(target_sibling, container, 1);
 	} else if (ws) {
 		container = workspace_add_tiling(ws, container);
@@ -1037,6 +1040,7 @@ void view_map(struct sway_view *view, struct wlr_surface *wlr_surface,
 }
 
 void view_unmap(struct sway_view *view) {
+	stage_director_crt_view_lost(view);
 	stage_director_social_native_view_lost(view);
 #ifdef SD_STAGE_DIRECTOR_CI_SCENE_PROBE
 	/* Guard reference cannot survive native XDG unmap / view destruction. */

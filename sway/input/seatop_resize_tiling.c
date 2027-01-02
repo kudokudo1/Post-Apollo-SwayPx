@@ -1,3 +1,4 @@
+#include "sway/stage_director_crt_tile.h"
 #include <wlr/types/wlr_cursor.h>
 #include <wlr/util/edges.h>
 #include "sway/commands.h"
@@ -118,6 +119,7 @@ static const struct sway_seatop_impl seatop_impl = {
 
 void seatop_begin_resize_tiling(struct sway_seat *seat,
 		struct sway_container *con, enum wlr_edges edge) {
+	con=stage_director_crt_unit(con);
 	seatop_end(seat);
 
 	struct seatop_resize_tiling_event *e =
