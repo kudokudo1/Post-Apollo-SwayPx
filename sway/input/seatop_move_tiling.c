@@ -1,3 +1,4 @@
+#include "sway/stage_director_crt_tile.h"
 #include <limits.h>
 #include <wlr/types/wlr_cursor.h>
 #include <wlr/util/edges.h>
@@ -204,8 +205,10 @@ static void handle_motion_postthreshold(struct sway_seat *seat) {
 		return;
 	}
 
+	// Treat a native CRT group as one drop target, never its nested leaves.
+	struct sway_container *con = stage_director_crt_unit(node->sway_container);
+	node=&con->node;
 	// Deny moving within own workspace if this is the only child
-	struct sway_container *con = node->sway_container;
 	if (workspace_num_tiling_views(e->con->pending.workspace) == 1 &&
 			con->pending.workspace == e->con->pending.workspace) {
 		e->target_node = NULL;
@@ -464,6 +467,7 @@ static const struct sway_seatop_impl seatop_impl = {
 
 void seatop_begin_move_tiling_threshold(struct sway_seat *seat,
 		struct sway_container *con) {
+	con=stage_director_crt_unit(con);
 	seatop_end(seat);
 
 	struct seatop_move_tiling_event *e =

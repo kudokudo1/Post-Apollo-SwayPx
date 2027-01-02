@@ -1,3 +1,4 @@
+#include "sway/stage_director_crt_tile.h"
 #include <assert.h>
 #include <stdbool.h>
 #include <stdlib.h>
@@ -840,9 +841,20 @@ static void _arrange_container(struct sway_container *con,
 				container_has_shadow(con) &&
 				(con->current.layout == L_TABBED || con->current.layout == L_STACKED));
 
-		arrange_children(con->current.layout, con->current.children,
-			con->current.focused_inactive_child, con->content_tree,
-			width, height, gaps);
+		struct sway_container *crt_host,*crt_guest;
+		if (stage_director_crt_scene(con,&crt_host,&crt_guest)) {
+			struct wlr_box aperture;
+			stage_director_crt_aperture(width,height,&aperture);
+			wlr_scene_node_reparent(&crt_host->scene_tree->node,con->content_tree);
+			wlr_scene_node_reparent(&crt_guest->scene_tree->node,con->content_tree);
+			_arrange_container(crt_host,width,height,0,0,true,0);
+			_arrange_container(crt_guest,aperture.width,aperture.height,aperture.x,aperture.y,true,0);
+			wlr_scene_node_raise_to_top(&crt_guest->scene_tree->node);
+		} else {
+			arrange_children(con->current.layout, con->current.children,
+				con->current.focused_inactive_child, con->content_tree,
+				width, height, gaps);
+		}
 	}
 }
 

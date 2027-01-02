@@ -5,6 +5,7 @@
 #include <wlr/types/wlr_output.h>
 #include <wlr/types/wlr_output_layout.h>
 #include "sway/tree/arrange.h"
+#include "sway/stage_director_crt_tile.h"
 #include "sway/tree/container.h"
 #include "sway/output.h"
 #include "sway/tree/workspace.h"
@@ -252,6 +253,10 @@ void arrange_container(struct sway_container *container) {
 	}
 	if (container->view) {
 		view_autoconfigure(container->view);
+		node_set_dirty(&container->node);
+		return;
+	}
+	if (stage_director_crt_pending(container)) {
 		node_set_dirty(&container->node);
 		return;
 	}
